@@ -14,8 +14,7 @@
 
 | Skill | 触发方式 | 作用 |
 |-------|----------|------|
-| `align` | `/litepowers:align` 或自动 | 新开发与修复任务入口，承接已有调查；清晰局部改动默认轻量推进，跨模块、高风险或存在实质歧义进入对齐澄清并留存原话；必要时询问特化/通用化三档选择，收尾核对实跑证据、改动面与视觉渲染，长任务跨阶段建议 Handoff 续接 |
-| `systematic-debugging` | `align` 选定、任务内失败或只诊断 | 对照业务期望、实际链路与关键样本定位根因，核实最小修复方向，再续接已授权修复 |
+| `systematic-debugging` | `/litepowers:systematic-debugging` 或自动 | 对照业务期望、实际链路与关键样本定位根因，核实最小修复方向，再续接已授权修复 |
 | `delegation` | `/litepowers:delegation` 或自动 | 聚焦防主控带偏的独立审核、页面验证与隔离委派：直传人类原话、由子代理独立加载场景规则并按产物验收 |
 | `code-as-spec` | `/litepowers:code-as-spec` 或自动 | 选择持久业务信息与项目规则的最小承载位置，维护有独立价值的业务文档 |
 | `git-worktrees` | 显式请求或项目要求隔离时 | 定位并锚定 worktree、创建前处理上级仓库的忽略规则，防改动落错仓；优先平台原生工具，无则退回手动 git worktree |
@@ -48,7 +47,7 @@ claude --plugin-dir ./litepowers
 
 ```shell
 # --agent 填目标工具：codex / claude-code / cursor ...
-gh skill install cheng6563/litepowers align --agent codex --scope user
+gh skill install cheng6563/litepowers delegation --agent codex --scope user
 ```
 
 > **务必带 `--scope user`**：`gh skill install` 默认是 `--scope project`，只在当前 repo 生效。litepowers 是通用方法论，全局装一次、所有项目可用才合理。
@@ -59,14 +58,14 @@ gh skill install cheng6563/litepowers align --agent codex --scope user
 
 ```shell
 # Codex（每个 skill 一个软链，逐个建）
-for s in align systematic-debugging delegation code-as-spec git-worktrees; do
+for s in systematic-debugging delegation code-as-spec git-worktrees; do
   ln -s "/abs/path/to/litepowers/skills/$s" "$HOME/.codex/skills/$s"
 done
 ```
 
 ```powershell
 # Codex on Windows（管理员 PowerShell）
-'align','systematic-debugging','delegation','code-as-spec','git-worktrees' | ForEach-Object {
+'systematic-debugging','delegation','code-as-spec','git-worktrees' | ForEach-Object {
   New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.codex\skills\$_" -Target "C:\abs\path\to\litepowers\skills\$_"
 }
 ```
@@ -81,7 +80,6 @@ done
 
 | litepowers | 上游来源 |
 |---|---|
-| `align` | `brainstorming` |
 | `systematic-debugging` | 同名 |
 | `delegation` | `requesting-code-review` + `receiving-code-review`，扩展为防带偏独立审核与隔离委派 |
 | `code-as-spec` | litepowers 原创 |
