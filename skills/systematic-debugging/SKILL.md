@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: "Use to investigate unknown failures, business incident reports, or incomplete diagnoses after align, within active tasks, or on diagnosis-only requests; not known-cause fixes."
+description: "Use to investigate unknown failures, business incident reports, or incomplete diagnoses within active tasks or on diagnosis-only requests; not known-cause fixes."
 ---
 
 # 系统化调试
@@ -25,4 +25,4 @@ description: "Use to investigate unknown failures, business incident reports, or
 
 修复方向须恢复原业务效果，并推演相关入口的遗漏、重复执行与状态变化。新增补偿或改走其他接口前，先依据适用规则或同场景成功记录核实适用性。代码已有实现、请求已发出或单测通过，只证明各自覆盖的行为。
 
-诊断期间保持生产行为不变。只诊断任务交付根因、证据与修复方向；首次转入修复由 `skill:align` 承接并交接原诉求、根因证据、建议与待定事项。实施中任务沿原需求、模式、验证与交付终点继续；测试失败对照修改前基线区分失修旧测试与本次回归。
+诊断期间保持生产行为不变。只诊断任务交付根因、证据与修复方向；获授权转入修复时，沿原诉求、根因证据、建议与待定事项推进最小修复，测试失败对照修改前基线区分失修旧测试与本次回归。
