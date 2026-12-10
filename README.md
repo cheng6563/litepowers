@@ -14,11 +14,10 @@
 
 | Skill | 触发方式 | 作用 |
 |-------|----------|------|
-| `align` | `/litepowers:align` 或自动 | 新开发与修复任务入口，承接已有调查，保存原话、执行中补充和当前进度；搞快点做最小修改与必要验证，对齐推进实施前澄清关键需求、探查旧测试，再完成实现、有效验证和独立审核 |
+| `align` | `/litepowers:align` 或自动 | 新开发与修复任务入口，承接已有调查；清晰局部改动默认轻量推进，跨模块、高风险或存在实质歧义进入对齐澄清并留存原话；必要时询问特化/通用化三档选择，收尾核对实跑证据、改动面与视觉渲染，长任务跨阶段建议 Handoff 续接 |
 | `systematic-debugging` | `align` 选定、任务内失败或只诊断 | 对照业务期望、实际链路与关键样本定位根因，核实最小修复方向，再续接已授权修复 |
 | `tdd` | `align` 选定或用户显式调用 | 用户选择测试先行时，用最小测试约束实现；仅必要时单独确认 RED |
-| `delegation` | `/litepowers:delegation` 或自动 | 判断委派收益、准备任务与权限、选择模型并验收结果；按平台能力执行，场景要求按需附加 |
-| `deep-research` | 显式要求或模型主动推荐后获确认 | 组织低成本多层研究，复用 `delegation` 执行；缺少低成本或多层派生能力时采用单代理研究，无子代理能力时报告受阻 |
+| `delegation` | `/litepowers:delegation` 或自动 | 聚焦防主控带偏的独立审核、页面验证与隔离委派：直传人类原话、由子代理独立加载场景规则并按产物验收 |
 | `code-as-spec` | `/litepowers:code-as-spec` 或自动 | 选择持久业务信息与项目规则的最小承载位置，维护有独立价值的业务文档 |
 | `git-worktrees` | 显式请求或项目要求隔离时 | 定位并锚定 worktree、创建前处理上级仓库的忽略规则，防改动落错仓；优先平台原生工具，无则退回手动 git worktree |
 
@@ -55,20 +54,20 @@ gh skill install cheng6563/litepowers align --agent codex --scope user
 
 > **务必带 `--scope user`**：`gh skill install` 默认是 `--scope project`，只在当前 repo 生效。litepowers 是通用方法论，全局装一次、所有项目可用才合理。
 
-逐个安装（按 skill 名，见上表）；使用 `deep-research` 时同时安装 `delegation`。Codex 会话内也可用 `$skill-installer`。
+逐个安装（按 skill 名，见上表）。Codex 会话内也可用 `$skill-installer`。
 
 **手动兜底（无 gh CLI 时）**——按目标 agent 的用户级 skill 目录，把各个 skill 目录软链过去，一份内容多 agent 共用。Codex 用户级目录是 `~/.codex/skills/`（Windows 为 `%USERPROFILE%\.codex\skills\`）：
 
 ```shell
 # Codex（每个 skill 一个软链，逐个建）
-for s in align systematic-debugging tdd delegation deep-research code-as-spec git-worktrees; do
+for s in align systematic-debugging tdd delegation code-as-spec git-worktrees; do
   ln -s "/abs/path/to/litepowers/skills/$s" "$HOME/.codex/skills/$s"
 done
 ```
 
 ```powershell
 # Codex on Windows（管理员 PowerShell）
-'align','systematic-debugging','tdd','delegation','deep-research','code-as-spec','git-worktrees' | ForEach-Object {
+'align','systematic-debugging','tdd','delegation','code-as-spec','git-worktrees' | ForEach-Object {
   New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.codex\skills\$_" -Target "C:\abs\path\to\litepowers\skills\$_"
 }
 ```
@@ -86,8 +85,7 @@ done
 | `align` | `brainstorming` |
 | `systematic-debugging` | 同名 |
 | `tdd` | `test-driven-development` |
-| `delegation` | `requesting-code-review` + `receiving-code-review`，扩展为通用任务委派 |
-| `deep-research` | litepowers 原创 |
+| `delegation` | `requesting-code-review` + `receiving-code-review`，扩展为防带偏独立审核与隔离委派 |
 | `code-as-spec` | litepowers 原创 |
 
 ## License
