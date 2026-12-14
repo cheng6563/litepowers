@@ -1,7 +1,5 @@
 # JSON Schemas
 
-<!-- Adapted for litepowers from Anthropic's skill-creator (Apache-2.0). -->
-
 This document defines the JSON schemas used by skill-authoring.
 
 ---

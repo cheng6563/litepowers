@@ -5,8 +5,6 @@ description: Use when creating or revising reusable agent skills, turning comman
 
 # 创建与维护 Skill
 
-<!-- 改编自 Anthropic 的 skill-creator，重写创建与验证流程，许可见 LICENSE.txt。 -->
-
 沿用用户已说明的用途、触发场景、交付位置和授权；只询问会改变结果且无法从现有材料确定的信息。小修改直接编辑并检查；新建或明显改变行为时，用代表性任务验证。
 
 ## 选择实现方式
