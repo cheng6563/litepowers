@@ -9,7 +9,7 @@
     {
       "name": "litepowers",
       "source": "./",
-      "description": "精简版方法论 skill 集：系统化调试、任务委派与独立审核、代码即业务与 Git Worktrees。无全局强制门，纯按需触发。"
+      "description": "按需使用系统化调试、任务委派与独立审核、代码即业务文档、技能创建与维护、Git Worktrees。"
     }
   ]
 }

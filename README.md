@@ -17,11 +17,14 @@
 | `systematic-debugging` | `/litepowers:systematic-debugging` 或自动 | 对照业务期望、实际链路与关键样本定位根因，核实最小修复方向，再续接已授权修复 |
 | `delegation` | `/litepowers:delegation` 或自动 | 聚焦防主控带偏的独立审核、页面验证与隔离委派：直传人类原话、由子代理独立加载场景规则并按产物验收 |
 | `code-as-spec` | `/litepowers:code-as-spec` 或自动 | 选择持久业务信息与项目规则的最小承载位置，维护有独立价值的业务文档 |
+| `skill-authoring` | `/litepowers:skill-authoring` 或自动 | 创建与维护技能，把复杂操作封装为脚本，写明常用调用方式，按需评测与打包 |
 | `git-worktrees` | 显式请求或项目要求隔离时 | 定位并锚定 worktree、创建前处理上级仓库的忽略规则，防改动落错仓；优先平台原生工具，无则退回手动 git worktree |
 
 ## 验证
 
 `python3 scripts/validate.py` 检查技能元数据、引用、插件清单和发布工作流。worktree 脚本的运行方式见[脚本回归测试说明](tests/README.md)。
+
+从仓库根目录运行 `python3 -m unittest discover -s skills/skill-authoring/tests`，验证技能校验、打包、评测与结果汇总。需要 PyYAML，触发测试用本地子进程模拟 Claude CLI。
 
 ## 安装（Claude Code）
 
@@ -58,14 +61,14 @@ gh skill install cheng6563/litepowers delegation --agent codex --scope user
 
 ```shell
 # Codex（每个 skill 一个软链，逐个建）
-for s in systematic-debugging delegation code-as-spec git-worktrees; do
+for s in systematic-debugging delegation code-as-spec skill-authoring git-worktrees; do
   ln -s "/abs/path/to/litepowers/skills/$s" "$HOME/.codex/skills/$s"
 done
 ```
 
 ```powershell
 # Codex on Windows（管理员 PowerShell）
-'systematic-debugging','delegation','code-as-spec','git-worktrees' | ForEach-Object {
+'systematic-debugging','delegation','code-as-spec','skill-authoring','git-worktrees' | ForEach-Object {
   New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.codex\skills\$_" -Target "C:\abs\path\to\litepowers\skills\$_"
 }
 ```
@@ -83,7 +86,8 @@ done
 | `systematic-debugging` | 同名 |
 | `delegation` | `requesting-code-review` + `receiving-code-review`，扩展为防带偏独立审核与隔离委派 |
 | `code-as-spec` | litepowers 原创 |
+| `skill-authoring` | 改编自 Anthropic 的 [skill-creator](https://github.com/anthropics/skills/tree/main/skills/skill-creator)，重写创建与调用规范，调整评测、打包和跨平台处理，补充回归测试 |
 
 ## License
 
-MIT
+仓库默认采用 [MIT](LICENSE)。`skills/skill-authoring/` 沿用 [Apache License 2.0](skills/skill-authoring/LICENSE.txt)，保留 Anthropic 的版权声明。
