@@ -146,3 +146,18 @@ func TestSetupCLIHelpAndDryRun(t *testing.T) {
 		t.Fatalf("前置参数报错不应打印残缺摘要，stdout=%q", stdout.String())
 	}
 }
+
+func TestWorktreeCLIHelpAndLocateError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"worktree", "--help"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "lpt worktree locate") {
+		t.Fatalf("lpt worktree --help 异常：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"worktree", "locate", t.TempDir()}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "error=not inside a git repo:") {
+		t.Fatalf("非 Git 目录定位期望退出码 1 与 error= 输出：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}

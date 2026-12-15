@@ -19,6 +19,7 @@ import (
 	"github.com/cheng6563/litepowers/internal/setup"
 	"github.com/cheng6563/litepowers/internal/tavily"
 	"github.com/cheng6563/litepowers/internal/trash"
+	"github.com/cheng6563/litepowers/internal/worktree"
 )
 
 // Version 在构建时通过 -ldflags "-X main.Version=..." 注入。
@@ -74,6 +75,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return runHook(subArgs, stdin, stdout, stderr)
 	case "setup":
 		return runSetup(subArgs, opts, stdout, stderr)
+	case "worktree":
+		return runWorktree(subArgs, opts, stdout, stderr)
 	case "daemon":
 		return runDaemon(subArgs, opts, stdout, stderr)
 	case "config":
@@ -188,6 +191,7 @@ func printRootUsage(w io.Writer) {
   mem search|read|sessions|export|status|sync 跨 Agent 历史检索与会话加载（自动懒启动 daemon）
   hook safe-deletion [--agy] PreToolUse 安全删除守卫（读取 stdin JSON 返回决策）
   setup [--dry-run] [--proxy ...] 补齐通用工具（Windows Scoop/CLI）、导出技能到 ~/.agents/skills 并输出接入指引
+  worktree locate|create|verify|remove 跨平台 Git worktree 定位、创建、归属校验与安全清理
   daemon status|stop|run     查看或控制本地懒启动守护进程
   config path|show           查看当前命中的就地 lpt.toml 与脱敏配置
   version                    显示版本号
@@ -827,4 +831,118 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func runWorktree(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, `用法:
+  lpt worktree locate <code-path>
+  lpt worktree create <code-path> <branch> [--base <ref>] [--parent <dir>] [--no-fetch]
+  lpt worktree verify <worktree> <code-path>
+  lpt worktree remove <worktree> <code-path> [--force]
+
+说明:
+  跨平台 Git worktree 定位、创建、归属校验与清理。
+  输出为 key=value 行；业务错误写 stderr（error=...）并返回退出码 1；
+  remove 已注销但目录存在残留文件时返回退出码 3（status=removed_with_residue）。
+`)
+		return 0
+	}
+
+	// worktree 不依赖网络/索引配置；即使 lpt.toml 损坏也降级默认日志目录，确保始终可用。
+	cacheDir := config.DefaultCacheDirOnly()
+	if cfg, err := config.Load(opts.configPath); err == nil {
+		cacheDir = cfg.Mem.CacheDir
+	}
+	logger := logx.New(cacheDir)
+
+	emit := func(out worktree.Output) int {
+		if out.ErrMsg != "" {
+			fmt.Fprintf(stderr, "error=%s\n", out.ErrMsg)
+			return out.ExitCode
+		}
+		out.WriteKV(stdout)
+		return out.ExitCode
+	}
+
+	sub := args[0]
+	rest := args[1:]
+	switch sub {
+	case "locate":
+		if hasHelpFlag(rest) {
+			fmt.Fprintln(stdout, "用法：lpt worktree locate <code-path>")
+			return 0
+		}
+		if len(rest) != 1 {
+			fmt.Fprintln(stderr, "error=usage: lpt worktree locate <code-path>")
+			return 2
+		}
+		return emit(worktree.Locate(rest[0], logger))
+
+	case "verify":
+		if hasHelpFlag(rest) {
+			fmt.Fprintln(stdout, "用法：lpt worktree verify <worktree> <code-path>")
+			return 0
+		}
+		if len(rest) != 2 {
+			fmt.Fprintln(stderr, "error=usage: lpt worktree verify <worktree> <code-path>")
+			return 2
+		}
+		return emit(worktree.Verify(rest[0], rest[1], logger))
+
+	case "create":
+		if hasHelpFlag(rest) {
+			fmt.Fprintln(stdout, "用法：lpt worktree create <code-path> <branch> [--base <ref>] [--parent <dir>] [--no-fetch]")
+			return 0
+		}
+		fs := flag.NewFlagSet("lpt worktree create", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		base := fs.String("base", "", "基线引用（默认 origin/master，无则 origin/main）")
+		parent := fs.String("parent", "", "显式指定创建父目录")
+		noFetch := fs.Bool("no-fetch", false, "跳过远端 fetch")
+		valueFlags := map[string]bool{"base": true, "parent": true}
+		if err := fs.Parse(reorderFlags(rest, valueFlags)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		pos := fs.Args()
+		if len(pos) != 2 {
+			fmt.Fprintln(stderr, "error=usage: lpt worktree create <code-path> <branch> [--base <ref>] [--parent <dir>] [--no-fetch]")
+			return 2
+		}
+		return emit(worktree.Create(pos[0], pos[1], worktree.CreateOptions{
+			Base:    *base,
+			Parent:  *parent,
+			NoFetch: *noFetch,
+		}, stderr, logger))
+
+	case "remove":
+		if hasHelpFlag(rest) {
+			fmt.Fprintln(stdout, "用法：lpt worktree remove <worktree> <code-path> [--force]")
+			return 0
+		}
+		fs := flag.NewFlagSet("lpt worktree remove", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		force := fs.Bool("force", false, "强制删除存在未提交改动的 worktree")
+		if err := fs.Parse(reorderFlags(rest, nil)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		pos := fs.Args()
+		if len(pos) != 2 {
+			fmt.Fprintln(stderr, "error=usage: lpt worktree remove <worktree> <code-path> [--force]")
+			return 2
+		}
+		return emit(worktree.Remove(pos[0], pos[1], worktree.RemoveOptions{
+			Force: *force,
+		}, stderr, logger))
+
+	default:
+		fmt.Fprintf(stderr, "error=unknown worktree subcommand: %s (expected locate|create|verify|remove)\n", sub)
+		return 2
+	}
 }

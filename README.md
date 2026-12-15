@@ -68,6 +68,7 @@ lpt setup
 |---|---|
 | `lpt setup [--dry-run] [--proxy ...]` | Windows 补齐 Scoop/代理/CLI 工具、导出通用技能到 `~/.agents/skills` 并输出接入指引 |
 | `lpt trash <path...>` | 跨平台安全移入系统回收站（Windows / Linux / WSL） |
+| `lpt worktree locate \| create \| verify \| remove` | 跨平台 Git worktree 定位、创建、归属校验与安全清理 |
 | `lpt hook safe-deletion [--agy]` | PreToolUse 安全删除守卫（从 stdin 读取 JSON 并拦截高危删除命令） |
 | `lpt tavily search \| extract` | 网页检索与正文抓取（统一走主配置代理与多 Key 轮询） |
 | `lpt mem search \| read \| sessions \| export` | 跨 Agent（Pi / Codex / Claude / Antigravity / DSH）历史检索与旧会话上下文导出 |
@@ -91,9 +92,8 @@ lpt setup
 ## 验证
 
 - `python3 scripts/validate.py`：检查技能元数据、本地链接、清单与发布工作流。
-- `go test ./...`：运行 `lpt` 配置、回收站、安全删除守卫、安装器、Tavily、历史检索与守护进程单测。
+- `go test ./...`：运行 `lpt` 配置、回收站、worktree、安全删除守卫、安装器、Tavily、历史检索与守护进程单测。
 - `python3 -B -m unittest discover -s skills/skill-authoring/tests`：运行技能校验、打包与评测测试。
-- worktree 脚本回归见 [脚本回归测试说明](tests/README.md)。
 
 ## License
 
