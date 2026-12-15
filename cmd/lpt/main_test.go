@@ -121,17 +121,28 @@ func TestSetupCLIHelpAndDryRun(t *testing.T) {
 		t.Fatalf("lpt setup --help 异常：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
+	tmp := t.TempDir()
+	cfgPath := filepath.Join(tmp, "lpt.toml")
+	cacheDir := filepath.ToSlash(filepath.Join(tmp, "cache"))
+	if err := os.WriteFile(cfgPath, []byte("[mem]\ncache_dir = \""+cacheDir+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	skillsDir := filepath.Join(tmp, "skills")
+
 	stdout.Reset()
 	stderr.Reset()
-	code = run([]string{"setup", "--dry-run", "--json", "--proxy", "http://127.0.0.1:30808"}, &stdout, &stderr)
-	if code != 0 || !strings.Contains(stdout.String(), `"dry_run": true`) {
+	code = run([]string{"--config", cfgPath, "setup", "--dry-run", "--json", "--skills-dir", skillsDir, "--proxy", "http://127.0.0.1:30808"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), `"dry_run": true`) || !strings.Contains(stdout.String(), `"prompt_path"`) || !strings.Contains(stdout.String(), `"guide"`) {
 		t.Fatalf("lpt setup --dry-run --json 失败：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	code = run([]string{"setup", "--dry-run", "--proxy", "socks5://127.0.0.1:1080"}, &stdout, &stderr)
+	code = run([]string{"--config", cfgPath, "setup", "--dry-run", "--skills-dir", skillsDir, "--proxy", "socks5://127.0.0.1:1080"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("非法 socks5 代理应报错，实际退出码 0 stdout=%q", stdout.String())
+	}
+	if strings.Contains(stdout.String(), "平台：") {
+		t.Fatalf("前置参数报错不应打印残缺摘要，stdout=%q", stdout.String())
 	}
 }

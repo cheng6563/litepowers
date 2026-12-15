@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,13 +41,16 @@ var DefaultTools = []ToolSpec{
 	{Package: "python", Commands: []string{"python3"}},
 }
 
-// Options 控制内置 Scoop 安装器的运行行为。
+// Options 控制内置安装器的运行行为。
 type Options struct {
 	DryRun     bool     // 仅探测现状与安装计划，不下载也不修改配置
 	Force      bool     // 即使本机已检测到命令也通过 Scoop 强制安装
 	RunAsAdmin bool     // 强制给 Scoop 安装脚本附加 -RunAsAdmin
+	SkipAssets bool     // 跳过技能导出与主提示词定位，仅检查/补齐 Windows CLI 工具与 Scoop 代理
 	Proxy      string   // 命令行显式指定的代理地址或 direct/none；留空则回退主配置与环境变量
 	Packages   []string // 自定义要安装的包列表；留空时使用 DefaultTools
+	SkillsDir  string   // 可选覆盖公共技能目录（默认 ~/.agents/skills）
+	RepoDir    string   // 可选显式指定 litepowers 仓库目录
 	InstallURL string   // 可选覆盖安装脚本地址（默认 DefaultScoopInstallURL）
 }
 
@@ -59,43 +63,60 @@ type ToolResult struct {
 	Detail  string `json:"detail,omitempty"` // 补充说明
 }
 
-// Result 汇总一次 lpt setup 的探测、代理同步与安装结果。
+// Result 汇总一次 lpt setup 的工具安装、技能导出与接入指引结果。
 type Result struct {
-	Platform    string       `json:"platform"`
-	DryRun      bool         `json:"dry_run"`
-	ProxyUsed   string       `json:"proxy_used,omitempty"`   // 脱敏后的有效代理说明
-	ProxyStatus string       `json:"proxy_status,omitempty"` // present | planned | updated | skipped
-	ScoopStatus string       `json:"scoop_status"`           // present | planned | installed | skipped | failed
-	ScoopPath   string       `json:"scoop_path,omitempty"`
-	Tools       []ToolResult `json:"tools"`
-	Missing     []string     `json:"missing,omitempty"` // 缺失的 Scoop 包名（含 scoop）
-	Notes       []string     `json:"notes,omitempty"`
+	Platform           string       `json:"platform"`
+	DryRun             bool         `json:"dry_run"`
+	ProxyUsed          string       `json:"proxy_used,omitempty"`           // 脱敏后的有效代理说明
+	ProxyStatus        string       `json:"proxy_status,omitempty"`         // present | planned | updated | skipped
+	ScoopStatus        string       `json:"scoop_status"`                   // present | planned | installed | skipped | failed
+	ScoopPath          string       `json:"scoop_path,omitempty"`
+	Tools              []ToolResult `json:"tools"`
+	Missing            []string     `json:"missing,omitempty"`              // 尚未就绪的 Scoop 包名（含 scoop）
+	Installed          []string     `json:"installed,omitempty"`            // 本次新安装的 Scoop 包名（含 scoop）
+	SkillsDir          string       `json:"skills_dir,omitempty"`           // 公共技能目录（默认 ~/.agents/skills）
+	SkillsStatus       string       `json:"skills_status,omitempty"`        // present | planned | exported | managed | skipped | failed
+	Skills             []string     `json:"skills,omitempty"`               // 受管通用技能名称列表
+	PromptPath         string       `json:"prompt_path,omitempty"`          // 主提示词绝对路径（不写入 ~/.agents/AGENTS.md）
+	PromptSource       string       `json:"prompt_source,omitempty"`        // repo | exported | planned
+	HookCommand        string       `json:"hook_command,omitempty"`         // 标准 PreToolUse 安全删除守卫命令
+	HookCommandAgy     string       `json:"hook_command_agy,omitempty"`     // Antigravity 安全删除守卫命令
+	ConfigTemplatePath string       `json:"config_template_path,omitempty"` // lpt.toml.example 路径
+	Guide              []string     `json:"guide,omitempty"`                // 面向人类与任意 Agent 的手动接入指引
+	Notes              []string     `json:"notes,omitempty"`
 }
 
 // envDeps 封装外部系统调用，便于单元测试隔离。
 type envDeps struct {
-	goos           string
-	homeDir        func() (string, error)
-	getenv         func(string) string
-	environ        func() []string
-	tempDir        func() string
-	isAdmin        func() bool
-	stat           func(string) (os.FileInfo, error)
-	readFile       func(string) ([]byte, error)
-	runCmd         func(ctx context.Context, name string, args []string, env []string) (string, error)
-	downloadScript func(ctx context.Context, scriptURL string, netCfg config.NetworkConfig) ([]byte, error)
+	goos            string
+	homeDir         func() (string, error)
+	defaultCacheDir func() string
+	exePath         func() (string, error)
+	getwd           func() (string, error)
+	getenv          func(string) string
+	environ         func() []string
+	tempDir         func() string
+	isAdmin         func() bool
+	stat            func(string) (os.FileInfo, error)
+	readFile        func(string) ([]byte, error)
+	runCmd          func(ctx context.Context, name string, args []string, env []string) (string, error)
+	downloadScript  func(ctx context.Context, scriptURL string, netCfg config.NetworkConfig) ([]byte, error)
+	assets          fs.FS
 }
 
 func defaultDeps() envDeps {
 	return envDeps{
-		goos:     runtime.GOOS,
-		homeDir:  os.UserHomeDir,
-		getenv:   os.Getenv,
-		environ:  os.Environ,
-		tempDir:  os.TempDir,
-		isAdmin:  isCurrentProcessAdmin,
-		stat:     os.Stat,
-		readFile: os.ReadFile,
+		goos:            runtime.GOOS,
+		homeDir:         os.UserHomeDir,
+		defaultCacheDir: config.DefaultCacheDirOnly,
+		exePath:         os.Executable,
+		getwd:           os.Getwd,
+		getenv:          os.Getenv,
+		environ:         os.Environ,
+		tempDir:         os.TempDir,
+		isAdmin:         isCurrentProcessAdmin,
+		stat:            os.Stat,
+		readFile:        os.ReadFile,
 		runCmd: func(ctx context.Context, name string, args []string, env []string) (string, error) {
 			cmd := exec.CommandContext(ctx, name, args...)
 			if len(env) > 0 {
@@ -105,6 +126,7 @@ func defaultDeps() envDeps {
 			return strings.TrimSpace(string(out)), err
 		},
 		downloadScript: defaultDownloadScript,
+		assets:         defaultEmbeddedAssets(),
 	}
 }
 
@@ -117,7 +139,7 @@ type resolvedProxy struct {
 	hasOverride  bool   // 是否需要显式覆盖 Scoop 代理配置
 }
 
-// Run 按配置与代理规则探测并补齐 Windows Scoop 及常用 CLI 工具（ripgrep/fd/jq/python）。
+// Run 跨平台导出通用技能并输出接入指引，同时在 Windows 上补齐 Scoop、持久化代理与常用 CLI 工具。
 func Run(ctx context.Context, cfg *config.Config, opts Options, logger *logx.Logger) (Result, error) {
 	return runWithDeps(ctx, cfg, opts, logger, defaultDeps())
 }
@@ -127,30 +149,110 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 		Platform: deps.goos,
 		DryRun:   opts.DryRun,
 	}
-	if deps.goos != "windows" {
-		res.ScoopStatus = "skipped"
-		res.ProxyStatus = "skipped"
-		res.Notes = append(res.Notes, "内置 Scoop 安装器仅适用于 Windows；Linux/macOS 请通过系统包管理器安装 rg、fd、jq 与 python3。")
-		if logger != nil {
-			logger.Info("setup", "跳过非 Windows 环境的 Scoop 安装", map[string]any{"platform": deps.goos})
-		}
-		return res, nil
+	if deps.assets == nil {
+		deps.assets = defaultEmbeddedAssets()
+	}
+	if deps.getenv == nil {
+		deps.getenv = func(string) string { return "" }
 	}
 
-	netCfg := config.NetworkConfig{TimeoutSec: 60}
-	if cfg != nil {
-		netCfg = cfg.Network
-	}
-	proxyInfo, err := resolveProxy(opts.Proxy, netCfg, deps.getenv)
-	if err != nil {
-		return res, err
-	}
-	res.ProxyUsed = proxyInfo.display
-
+	// 前置完成跨平台参数校验（在任何磁盘写入之前），避免非法参数半途污染目录或跨平台行为不一致。
 	specs, err := resolveToolSpecs(opts.Packages)
 	if err != nil {
 		return res, err
 	}
+	netCfg := config.NetworkConfig{TimeoutSec: 60}
+	if cfg != nil {
+		netCfg = cfg.Network
+	}
+	var proxyInfo resolvedProxy
+	if deps.goos == "windows" || strings.TrimSpace(opts.Proxy) != "" {
+		proxyInfo, err = resolveProxy(opts.Proxy, netCfg, deps.getenv)
+		if err != nil {
+			return res, err
+		}
+		res.ProxyUsed = proxyInfo.display
+	}
+
+	home := ""
+	if deps.homeDir != nil {
+		var hErr error
+		home, hErr = deps.homeDir()
+		if hErr != nil {
+			return res, fmt.Errorf("获取用户主目录失败: %w", hErr)
+		}
+	}
+	exePath := ""
+	if deps.exePath != nil {
+		if p, err := deps.exePath(); err == nil {
+			exePath = p
+		}
+	}
+	cwd := ""
+	if deps.getwd != nil {
+		if d, err := deps.getwd(); err == nil {
+			cwd = d
+		}
+	}
+	res.HookCommand = formatHookCommand(exePath, false)
+	res.HookCommandAgy = formatHookCommand(exePath, true)
+
+	cacheDir := ""
+	if cfg != nil && strings.TrimSpace(cfg.Mem.CacheDir) != "" {
+		cacheDir = cfg.Mem.CacheDir
+	} else if deps.defaultCacheDir != nil {
+		cacheDir = deps.defaultCacheDir()
+	} else if home != "" {
+		cacheDir = filepath.Join(home, ".cache", "lpt")
+	}
+
+	// 先完成通用资产部署与主提示词位置定位（全平台适用；--no-assets 时跳过）。
+	if opts.SkipAssets {
+		res.SkillsStatus = "skipped"
+	} else {
+		skillsDir := strings.TrimSpace(opts.SkillsDir)
+		if skillsDir == "" && home != "" {
+			skillsDir = filepath.Join(home, ".agents", "skills")
+		}
+		res.SkillsDir = skillsDir
+		if skillsDir != "" {
+			st, skillNames, skillNotes, sErr := syncSkills(skillsDir, opts.DryRun, deps.assets, logger)
+			res.SkillsStatus = st
+			res.Skills = skillNames
+			res.Notes = append(res.Notes, skillNotes...)
+			if sErr != nil {
+				return res, sErr
+			}
+		} else {
+			res.SkillsStatus = "skipped"
+		}
+
+		promptPath, promptSource, cfgTpl, pErr := resolvePromptLocation(opts.RepoDir, cacheDir, opts.DryRun, deps.assets, exePath, cwd, logger)
+		if pErr != nil {
+			return res, pErr
+		}
+		res.PromptPath = promptPath
+		res.PromptSource = promptSource
+		res.ConfigTemplatePath = cfgTpl
+	}
+
+	if deps.goos != "windows" {
+		res.ScoopStatus = "skipped"
+		res.ProxyStatus = "skipped"
+		res.Notes = append(res.Notes, "Scoop 自动安装仅适用于 Windows；Linux/macOS 请使用系统包管理器安装 rg、fd、jq 与 python3。")
+		if !opts.SkipAssets {
+			res.Guide = buildIntegrationGuide(res)
+		}
+		if logger != nil {
+			logger.Info("setup", "完成非 Windows 环境通用资产与接入指引检查", map[string]any{
+				"platform":      deps.goos,
+				"skills_status": res.SkillsStatus,
+				"prompt_path":   res.PromptPath,
+			})
+		}
+		return res, nil
+	}
+
 	if logger != nil {
 		logger.Info("setup", "开始检查 Windows Scoop 与 CLI 工具依赖", map[string]any{
 			"dry_run":  opts.DryRun,
@@ -160,10 +262,6 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 		})
 	}
 
-	home, err := deps.homeDir()
-	if err != nil {
-		return res, fmt.Errorf("获取用户主目录失败: %w", err)
-	}
 	scoopShims := resolveScoopShimsDir(home, deps.getenv)
 	scoopPath := findScoopExecutable(ctx, scoopShims, deps)
 	cfgPath := scoopConfigPath(home, deps.getenv)
@@ -238,6 +336,9 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 				res.Notes = append(res.Notes, fmt.Sprintf("待持久化写入 Scoop 代理配置：%s。", maskScoopProxy(proxyInfo.scoopConfig)))
 			}
 		}
+		if !opts.SkipAssets {
+			res.Guide = buildIntegrationGuide(res)
+		}
 		return res, nil
 	}
 
@@ -258,6 +359,8 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 		scoopPath = installedPath
 		res.ScoopStatus = "installed"
 		res.ScoopPath = scoopPath
+		res.Installed = append(res.Installed, "scoop")
+		res.Missing = removeItem(res.Missing, "scoop")
 		res.Notes = append(res.Notes, "已自动安装 Scoop；若新开终端前无法直接调用新命令，请重新打开终端以刷新 PATH。")
 	}
 
@@ -279,6 +382,13 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 				})
 			}
 			if out, setErr := runScoop(ctx, scoopPath, []string{"config", "proxy", proxyInfo.scoopConfig}, childEnv, deps); setErr != nil {
+				if logger != nil {
+					logger.Info("setup.proxy_failed", "持久化写入 Scoop 代理配置失败", map[string]any{
+						"target": maskScoopProxy(proxyInfo.scoopConfig),
+						"error":  setErr.Error(),
+						"output": trimOutput(out),
+					})
+				}
 				return res, fmt.Errorf("写入 Scoop 代理配置失败: %w（输出：%s）", setErr, trimOutput(out))
 			}
 			res.ProxyStatus = "updated"
@@ -287,6 +397,9 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 	}
 
 	if len(missingPackages) == 0 {
+		if !opts.SkipAssets {
+			res.Guide = buildIntegrationGuide(res)
+		}
 		if logger != nil {
 			logger.Info("setup", "全部 CLI 工具均已安装，无需调用 scoop install", map[string]any{
 				"scoop":        scoopPath,
@@ -322,15 +435,23 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 		return res, fmt.Errorf("执行 scoop install %s 失败: %w（输出：%s）", strings.Join(missingPackages, " "), installErr, trimOutput(out))
 	}
 
-	// 步骤 4：回查每个新装包的可执行路径。
+	// 步骤 4：回查每个新装包的可执行路径，并更新 Installed / Missing。
 	for _, pkg := range missingPackages {
 		idx := toolIndex[pkg]
 		spec := specs[idx]
 		found := findToolExecutable(ctx, spec.Commands, scoopShims, deps)
 		res.Tools[idx].Status = "installed"
 		res.Tools[idx].Path = found
+		if found == "" {
+			res.Tools[idx].Detail = "已安装；若当前会话尚未刷新 PATH，请重开终端后使用"
+		}
+		res.Installed = append(res.Installed, pkg)
+		res.Missing = removeItem(res.Missing, pkg)
 	}
 	res.Notes = append(res.Notes, fmt.Sprintf("已通过 Scoop 安装：%s。", strings.Join(missingPackages, ", ")))
+	if !opts.SkipAssets {
+		res.Guide = buildIntegrationGuide(res)
+	}
 	if logger != nil {
 		logger.Info("setup", "Scoop 依赖安装完成", map[string]any{
 			"installed":    missingPackages,
@@ -521,7 +642,7 @@ func resolveProxy(cliProxy string, netCfg config.NetworkConfig, getenv func(stri
 
 func isDirectValue(v string) bool {
 	s := strings.ToLower(strings.TrimSpace(v))
-	return s == "direct" || s == "none"
+	return s == "direct" || s == "none" || s == "off"
 }
 
 // FormatInstallProxy 将代理字符串规范化为 Scoop install.ps1 -Proxy 支持的 HTTP/HTTPS URL。
@@ -694,6 +815,16 @@ func readScoopConfigProxy(path string, readFile func(string) ([]byte, error)) (e
 
 func runScoop(ctx context.Context, scoopPath string, scoopArgs []string, env []string, deps envDeps) (string, error) {
 	ext := strings.ToLower(filepath.Ext(scoopPath))
+	// 若命中 .cmd/.bat 但同目录存在同名 .ps1（Scoop 标准 shims 布局），优先改走 PowerShell 参数数组以避免 cmd.exe 元字符解析与路径空格引号坑。
+	if ext == ".cmd" || ext == ".bat" {
+		ps1Candidate := strings.TrimSuffix(scoopPath, filepath.Ext(scoopPath)) + ".ps1"
+		if deps.stat != nil {
+			if info, err := deps.stat(ps1Candidate); err == nil && !info.IsDir() {
+				scoopPath = ps1Candidate
+				ext = ".ps1"
+			}
+		}
+	}
 	if ext == ".ps1" {
 		shell := findPowerShellExecutable(ctx, deps)
 		if shell == "" {
@@ -710,7 +841,17 @@ func runScoop(ctx context.Context, scoopPath string, scoopArgs []string, env []s
 }
 
 func findScoopExecutable(ctx context.Context, scoopShims string, deps envDeps) string {
-	return findCommandInSearchDirs(ctx, []string{"scoop"}, []string{".cmd", ".ps1", ".exe", ".bat"}, scoopShims, deps)
+	return findCommandInSearchDirs(ctx, []string{"scoop"}, []string{".ps1", ".cmd", ".exe", ".bat"}, scoopShims, deps)
+}
+
+func removeItem(list []string, target string) []string {
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if item != target {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func findPowerShellExecutable(ctx context.Context, deps envDeps) string {

@@ -187,7 +187,7 @@ func printRootUsage(w io.Writer) {
   tavily search|extract ...  网页搜索与正文抓取（走主配置统一代理与多 Key 轮询）
   mem search|read|sessions|export|status|sync 跨 Agent 历史检索与会话加载（自动懒启动 daemon）
   hook safe-deletion [--agy] PreToolUse 安全删除守卫（读取 stdin JSON 返回决策）
-  setup [--dry-run] [--proxy ...] Windows 内置 Scoop 安装器（走代理自动补齐 scoop/rg/fd/jq/python）
+  setup [--dry-run] [--proxy ...] 补齐通用工具（Windows Scoop/CLI）、导出技能到 ~/.agents/skills 并输出接入指引
   daemon status|stop|run     查看或控制本地懒启动守护进程
   config path|show           查看当前命中的就地 lpt.toml 与脱敏配置
   version                    显示版本号
@@ -719,26 +719,29 @@ func runConfig(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 	if hasHelpFlag(args) {
 		fmt.Fprint(stdout, `用法:
-  lpt setup [--dry-run] [--json] [--proxy <url|direct>] [--packages <pkg1,pkg2>] [--force] [--run-as-admin]
+  lpt setup [--dry-run] [--json] [--no-assets] [--skills-dir <dir>] [--proxy <url|direct>] [--packages <pkg1,pkg2>] [--force] [--run-as-admin]
 
 说明:
-  在 Windows 上自动通过代理补齐 Scoop 与常用 CLI 工具（默认：ripgrep、fd、jq、python），
-  并将同款代理持久化保存到 scoop config proxy。
+  1. Windows 下通过代理补齐 Scoop 与常用 CLI 工具（默认：ripgrep、fd、jq、python），并将同款代理持久化写入 scoop config proxy。
+  2. 将 5 个通用技能部署到 ~/.agents/skills（若检测到已由嵌套技能包托管则自动跳过）。
+  3. 输出主提示词绝对路径与安全删除守卫 Hook 接入指引，供人类或任意 Agent（如 Kiro/Claude/Codex/Pi/Antigravity）按指引完成配置。
   代理优先顺序：--proxy > lpt.toml [network].proxy > HTTP_PROXY/HTTPS_PROXY。
 `)
 		return 0
 	}
 	fs := flag.NewFlagSet("lpt setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dryRun := fs.Bool("dry-run", false, "仅检测缺失依赖与代理配置，不执行安装")
+	dryRun := fs.Bool("dry-run", false, "仅检测缺失依赖、技能状态与代理配置，不执行写入或安装")
 	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
+	noAssets := fs.Bool("no-assets", false, "跳过 ~/.agents/skills 导出与接入指引，仅处理 Windows CLI 工具与代理")
+	skillsDir := fs.String("skills-dir", "", "覆盖公共技能导出目录（默认 ~/.agents/skills）")
 	force := fs.Bool("force", false, "即使本机已检测到命令也通过 Scoop 强制安装")
 	runAsAdmin := fs.Bool("run-as-admin", false, "强制为 Scoop 安装脚本附加 -RunAsAdmin")
 	proxy := fs.String("proxy", "", "临时覆盖代理地址（示例：http://127.0.0.1:30808 或 direct）")
 	var packages stringSliceFlag
 	fs.Var(&packages, "packages", "指定要安装的 Scoop 包名，支持逗号分隔或重复传入（默认 ripgrep,fd,jq,python）")
 
-	valueFlags := map[string]bool{"proxy": true, "packages": true}
+	valueFlags := map[string]bool{"proxy": true, "packages": true, "skills-dir": true}
 	if err := fs.Parse(reorderFlags(args, valueFlags)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -759,6 +762,8 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		DryRun:     *dryRun,
 		Force:      *force,
 		RunAsAdmin: *runAsAdmin,
+		SkipAssets: *noAssets,
+		SkillsDir:  *skillsDir,
 		Proxy:      *proxy,
 		Packages:   packages,
 	}, logger)
@@ -777,7 +782,20 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	fmt.Fprintf(stdout, "平台：%s | 代理：%s (%s) | Scoop：%s", res.Platform, res.ProxyUsed, res.ProxyStatus, res.ScoopStatus)
+	if err != nil && res.ScoopStatus == "" && res.SkillsStatus == "" {
+		fmt.Fprintf(stderr, "安装失败：%v\n", err)
+		return 1
+	}
+
+	proxyPart := ""
+	if res.ProxyUsed != "" {
+		if res.ProxyStatus != "" {
+			proxyPart = fmt.Sprintf(" | 代理：%s (%s)", res.ProxyUsed, res.ProxyStatus)
+		} else {
+			proxyPart = fmt.Sprintf(" | 代理：%s", res.ProxyUsed)
+		}
+	}
+	fmt.Fprintf(stdout, "平台：%s%s | Scoop：%s", res.Platform, proxyPart, res.ScoopStatus)
 	if res.ScoopPath != "" {
 		fmt.Fprintf(stdout, " (%s)", res.ScoopPath)
 	}
@@ -789,8 +807,20 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, line)
 	}
+	if res.SkillsStatus != "" && res.SkillsStatus != "skipped" {
+		fmt.Fprintf(stdout, "通用技能：%s (%s) -> [%s]\n", res.SkillsStatus, res.SkillsDir, strings.Join(res.Skills, ", "))
+	}
+	if res.PromptPath != "" {
+		fmt.Fprintf(stdout, "主提示词：%s (%s)\n", res.PromptPath, res.PromptSource)
+	}
 	for _, note := range res.Notes {
 		fmt.Fprintf(stdout, "提示：%s\n", note)
+	}
+	if len(res.Guide) > 0 {
+		fmt.Fprintln(stdout, "\n后续接入指引（需按当前 Agent 工具手动配置或交给 Agent 按以下说明执行）：")
+		for _, step := range res.Guide {
+			fmt.Fprintf(stdout, "  %s\n", step)
+		}
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "安装失败：%v\n", err)

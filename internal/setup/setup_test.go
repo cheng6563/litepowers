@@ -47,6 +47,10 @@ func TestProxyFormatting(t *testing.T) {
 	if err != nil || gotDirect != "none" {
 		t.Fatalf("FormatScoopConfigProxy direct 失败: got=%q err=%v", gotDirect, err)
 	}
+	gotOff, err := FormatScoopConfigProxy("off")
+	if err != nil || gotOff != "none" {
+		t.Fatalf("FormatScoopConfigProxy off 失败: got=%q err=%v", gotOff, err)
+	}
 	if _, err := FormatInstallProxy("socks5://127.0.0.1:1080"); err == nil {
 		t.Fatalf("预期拒绝 socks5 代理，但未报错")
 	}
@@ -55,14 +59,225 @@ func TestProxyFormatting(t *testing.T) {
 	}
 }
 
-func TestRunNonWindowsSkipped(t *testing.T) {
-	deps := envDeps{goos: "linux"}
-	res, err := runWithDeps(context.Background(), &config.Config{}, Options{}, nil, deps)
+func TestRunNonWindowsExportsSkillsAndReturnsGuide(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	deps := envDeps{
+		goos:    "linux",
+		homeDir: func() (string, error) { return home, nil },
+		exePath: func() (string, error) { return "/usr/local/bin/lpt", nil },
+		getwd:   func() (string, error) { return home, nil },
+	}
+	cfg := &config.Config{Mem: config.MemConfig{CacheDir: cacheDir}}
+	res, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
 	if err != nil {
 		t.Fatalf("非 Windows 不应报错: %v", err)
 	}
 	if res.ScoopStatus != "skipped" || res.ProxyStatus != "skipped" {
 		t.Fatalf("期望 scoop/proxy 均为 skipped，实际 scoop=%q proxy=%q", res.ScoopStatus, res.ProxyStatus)
+	}
+	if res.SkillsStatus != "exported" || len(res.Skills) != 5 {
+		t.Fatalf("期望导出 5 个技能，实际 status=%q skills=%v", res.SkillsStatus, res.Skills)
+	}
+	// 确认导出目录包含 SKILL.md、包含 scripts/__init__.py，且未导出 __pycache__ 或 tests。
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "skill-authoring", "scripts", "__init__.py")); err != nil {
+		t.Fatalf("缺少 scripts/__init__.py: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "skill-authoring", "tests")); !os.IsNotExist(err) {
+		t.Fatalf("不应导出 tests 目录")
+	}
+	// 确认不会写入 ~/.agents/AGENTS.md，而是导出到 lpt 专用缓存目录。
+	if _, err := os.Stat(filepath.Join(home, ".agents", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("不应自动写入 ~/.agents/AGENTS.md 以防重复加载")
+	}
+	if res.PromptSource != "exported" || !strings.HasPrefix(res.PromptPath, cacheDir) {
+		t.Fatalf("脱离仓库时主提示词应导出到 cacheDir，实际 source=%q path=%q", res.PromptSource, res.PromptPath)
+	}
+	// 确认非 Windows 指引明确标注 Windows PowerShell 适用范围，不误导 Linux/macOS。
+	if len(res.Guide) < 3 || !strings.Contains(strings.Join(res.Guide, "\n"), "Linux/macOS") {
+		t.Fatalf("非 Windows 接入指引应标明平台适用范围: %v", res.Guide)
+	}
+
+	// 回归 B1：非 Windows 传入非法 --proxy 必须在任何写盘之前报错。
+	freshHome := t.TempDir()
+	badDeps := envDeps{
+		goos:    "linux",
+		homeDir: func() (string, error) { return freshHome, nil },
+		exePath: func() (string, error) { return "/usr/local/bin/lpt", nil },
+		getwd:   func() (string, error) { return freshHome, nil },
+	}
+	if _, err := runWithDeps(context.Background(), cfg, Options{Proxy: "socks5://127.0.0.1:1080"}, nil, badDeps); err == nil {
+		t.Fatalf("非 Windows 传入非法 --proxy 应报错")
+	}
+	if _, err := os.Stat(filepath.Join(freshHome, ".agents", "skills")); !os.IsNotExist(err) {
+		t.Fatalf("参数校验失败时不应提前写入 ~/.agents/skills")
+	}
+
+	// 复跑应为幂等 present
+	res2, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	if err != nil || res2.SkillsStatus != "present" {
+		t.Fatalf("复跑期望 skills_status=present，实际 status=%q err=%v", res2.SkillsStatus, err)
+	}
+}
+
+func TestManagedNestedSkillsSkipsWritingAndRepoPromptUsedDirectly(t *testing.T) {
+	home := t.TempDir()
+	skillsDir := filepath.Join(home, ".agents", "skills")
+	// 回归 M3：即使嵌套包只含部分旧技能（模拟新版新增技能场景），也应判定 managed 绝不污染顶层。
+	p := filepath.Join(skillsDir, "litepowers", "skills", "delegation", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("managed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	repoDir := t.TempDir()
+	repoPrompt := filepath.Join(repoDir, "prompts", "AGENTS.powershell.md")
+	if err := os.MkdirAll(filepath.Dir(repoPrompt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repoPrompt, []byte("# prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 仓库标识文件 go.mod
+	if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := envDeps{
+		goos:    "linux",
+		homeDir: func() (string, error) { return home, nil },
+		exePath: func() (string, error) { return filepath.Join(repoDir, "bin", "lpt"), nil },
+		getwd:   func() (string, error) { return home, nil },
+	}
+	res, err := runWithDeps(context.Background(), &config.Config{}, Options{}, nil, deps)
+	if err != nil {
+		t.Fatalf("运行失败: %v", err)
+	}
+	if res.SkillsStatus != "managed" {
+		t.Fatalf("期望 skills_status=managed，实际=%q", res.SkillsStatus)
+	}
+	if _, err := os.Stat(filepath.Join(skillsDir, "delegation")); !os.IsNotExist(err) {
+		t.Fatalf("托管嵌套包模式下不应往顶层写入重复技能目录")
+	}
+	if res.PromptSource != "repo" || res.PromptPath != repoPrompt {
+		t.Fatalf("仓库内应直接指向仓库主提示词，实际 source=%q path=%q", res.PromptSource, res.PromptPath)
+	}
+}
+
+func TestCacheDirWithExportedPromptIsNotMistakenForRepo(t *testing.T) {
+	// 回归 M4：单二进制放在缓存导出目录运行时，旧版导出的 prompts/AGENTS.powershell.md 不应被误判为源码仓。
+	home := t.TempDir()
+	cacheDir := filepath.Join(t.TempDir(), "lpt-cache")
+	oldPrompt := filepath.Join(cacheDir, "prompts", "AGENTS.powershell.md")
+	if err := os.MkdirAll(filepath.Dir(oldPrompt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldPrompt, []byte("outdated prompt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := envDeps{
+		goos:    "linux",
+		homeDir: func() (string, error) { return home, nil },
+		exePath: func() (string, error) { return filepath.Join(cacheDir, "lpt"), nil },
+		getwd:   func() (string, error) { return cacheDir, nil },
+	}
+	cfg := &config.Config{Mem: config.MemConfig{CacheDir: cacheDir}}
+	res, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	if err != nil {
+		t.Fatalf("运行失败: %v", err)
+	}
+	if res.PromptSource != "exported" {
+		t.Fatalf("无仓库标识文件时不应判为 repo，实际 source=%q", res.PromptSource)
+	}
+	updated, err := os.ReadFile(oldPrompt)
+	if err != nil || string(updated) == "outdated prompt" {
+		t.Fatalf("旧版缓存主提示词应被最新内嵌内容覆盖更新")
+	}
+}
+
+func TestIsLinkedSkillDirOnlyChecksLeafDirectory(t *testing.T) {
+	// 回归 M1：祖先目录为软链时，其下普通技能子目录应可被更新；仅当技能目录自身是软链时才跳过。
+	base := t.TempDir()
+	realParent := filepath.Join(base, "real-parent")
+	realSkill := filepath.Join(realParent, "delegation")
+	if err := os.MkdirAll(realSkill, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkParent := filepath.Join(base, "link-parent")
+	if err := os.Symlink(realParent, linkParent); err != nil {
+		t.Skipf("当前环境无符号链接权限，跳过 M1 实链测试: %v", err)
+	}
+	if isLinkedSkillDir(filepath.Join(linkParent, "delegation")) {
+		t.Fatalf("祖先目录是软链时，普通子目录不应被误判为外部链接")
+	}
+
+	otherDir := filepath.Join(base, "external-skill")
+	if err := os.MkdirAll(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkedLeaf := filepath.Join(realParent, "linked-leaf")
+	if err := os.Symlink(otherDir, linkedLeaf); err != nil {
+		t.Skipf("当前环境无符号链接权限: %v", err)
+	}
+	if !isLinkedSkillDir(linkedLeaf) {
+		t.Fatalf("技能子目录自身为软链时应返回 true")
+	}
+}
+
+func TestScoopPrefersPS1OverCmdToAvoidCmdMetacharacters(t *testing.T) {
+	// 回归 M2：shims 下同时存在 scoop.cmd 与 scoop.ps1 时优先用 PowerShell 直接调用 scoop.ps1，绕开 cmd.exe。
+	home := t.TempDir()
+	shims := filepath.Join(home, "scoop", "shims")
+	pwshDir := filepath.Join(home, "pwsh")
+	existing := map[string]bool{
+		strings.ToLower(filepath.Join(shims, "scoop.cmd")):   true,
+		strings.ToLower(filepath.Join(shims, "scoop.ps1")):   true,
+		strings.ToLower(filepath.Join(pwshDir, "pwsh.exe")):  true,
+		strings.ToLower(filepath.Join(shims, "rg.exe")):      true,
+		strings.ToLower(filepath.Join(shims, "fd.exe")):      true,
+		strings.ToLower(filepath.Join(shims, "jq.exe")):      true,
+		strings.ToLower(filepath.Join(shims, "python3.exe")): true,
+	}
+
+	var calls []cmdCall
+	deps := envDeps{
+		goos:    "windows",
+		homeDir: func() (string, error) { return home, nil },
+		getenv: func(k string) string {
+			if k == "PATH" {
+				return shims + ";" + pwshDir
+			}
+			return ""
+		},
+		environ:  func() []string { return []string{"PATH=" + shims + ";" + pwshDir} },
+		tempDir:  t.TempDir,
+		isAdmin:  func() bool { return false },
+		readFile: func(string) ([]byte, error) { return []byte(`{}`), nil },
+		stat: func(p string) (os.FileInfo, error) {
+			if existing[strings.ToLower(p)] {
+				return fakeFileInfo{name: filepath.Base(p)}, nil
+			}
+			return nil, os.ErrNotExist
+		},
+		runCmd: func(_ context.Context, name string, args []string, env []string) (string, error) {
+			calls = append(calls, cmdCall{name: name, args: args, env: env})
+			return "ok", nil
+		},
+	}
+
+	cfg := &config.Config{Network: config.NetworkConfig{Proxy: "http://user:a%26b@127.0.0.1:30808"}}
+	res, err := runWithDeps(context.Background(), cfg, Options{SkipAssets: true}, nil, deps)
+	if err != nil {
+		t.Fatalf("运行失败: %v", err)
+	}
+	if !strings.HasSuffix(strings.ToLower(res.ScoopPath), "scoop.ps1") {
+		t.Fatalf("应优先选中 scoop.ps1，实际=%q", res.ScoopPath)
+	}
+	if len(calls) != 1 || !strings.HasSuffix(strings.ToLower(calls[0].name), "pwsh.exe") {
+		t.Fatalf("应通过 pwsh.exe 参数数组调用而非 cmd.exe，实际=%+v", calls)
 	}
 }
 
@@ -110,7 +325,7 @@ func TestDryRunFiltersWindowsAppsPythonAliasAndDetectsProxySync(t *testing.T) {
 	}
 
 	cfg := &config.Config{Network: config.NetworkConfig{Proxy: "http://127.0.0.1:30808"}}
-	res, err := runWithDeps(context.Background(), cfg, Options{DryRun: true}, nil, deps)
+	res, err := runWithDeps(context.Background(), cfg, Options{DryRun: true, SkipAssets: true}, nil, deps)
 	if err != nil {
 		t.Fatalf("dry-run 失败: %v", err)
 	}
@@ -170,12 +385,15 @@ func TestInstallPersistsProxyAndInstallsMissingPackages(t *testing.T) {
 	}
 
 	cfg := &config.Config{Network: config.NetworkConfig{Proxy: "http://127.0.0.1:30808"}}
-	res, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	res, err := runWithDeps(context.Background(), cfg, Options{SkipAssets: true}, nil, deps)
 	if err != nil {
 		t.Fatalf("安装失败: %v", err)
 	}
 	if res.ProxyStatus != "updated" {
 		t.Fatalf("期望 ProxyStatus=updated，实际=%q", res.ProxyStatus)
+	}
+	if strings.Join(res.Installed, ",") != "fd,jq,python" || len(res.Missing) != 0 {
+		t.Fatalf("期望 Installed=fd,jq,python 且 Missing 为空，实际 installed=%v missing=%v", res.Installed, res.Missing)
 	}
 	if len(cmds) != 2 {
 		t.Fatalf("期望 2 条 Scoop 命令（持久化设代理、安装），实际=%v", cmds)
@@ -233,7 +451,7 @@ func TestSyncProxyOnlyWhenToolsAlreadyPresentAndIdempotentWhenMatched(t *testing
 
 	cfg := &config.Config{Network: config.NetworkConfig{Proxy: "http://127.0.0.1:30808"}}
 	// 首次运行：工具全在但代理未配，持久化写入代理
-	res1, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	res1, err := runWithDeps(context.Background(), cfg, Options{SkipAssets: true}, nil, deps)
 	if err != nil {
 		t.Fatalf("首次同步代理失败: %v", err)
 	}
@@ -243,7 +461,7 @@ func TestSyncProxyOnlyWhenToolsAlreadyPresentAndIdempotentWhenMatched(t *testing
 
 	// 第二次运行：工具与代理均已一致，零命令幂等
 	cmds = nil
-	res2, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	res2, err := runWithDeps(context.Background(), cfg, Options{SkipAssets: true}, nil, deps)
 	if err != nil {
 		t.Fatalf("幂等复跑失败: %v", err)
 	}
@@ -309,7 +527,7 @@ func TestBootstrapScoopWithAdminAndProxyThenInstall(t *testing.T) {
 	}
 
 	cfg := &config.Config{Network: config.NetworkConfig{Proxy: "http://127.0.0.1:30808"}}
-	res, err := runWithDeps(context.Background(), cfg, Options{Packages: []string{"ripgrep"}}, nil, deps)
+	res, err := runWithDeps(context.Background(), cfg, Options{Packages: []string{"ripgrep"}, SkipAssets: true}, nil, deps)
 	if err != nil {
 		t.Fatalf("完整引导安装失败: %v", err)
 	}
