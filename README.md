@@ -2,15 +2,17 @@
 
 [![release](https://img.shields.io/github/v/release/cheng6563/litepowers)](https://github.com/cheng6563/litepowers/releases)
 
-Windows PowerShell 主提示词与轻量通用方法论 Skill 集。
+Windows PowerShell 主提示词、轻量通用方法论 Skill 集与跨平台单二进制工具箱 `lpt`。
 
 ## 主提示词与前置环境
 
 主提示词位于 [prompts/AGENTS.powershell.md](prompts/AGENTS.powershell.md)，默认面向 Windows PowerShell 环境。使用前请先准备以下依赖：
 
 - **命令行工具**：预装 `python3`（含 `pip3`）、`scoop`，以及 `rg`（ripgrep）、`fd`、`jq`（均可通过 `scoop install ripgrep fd jq` 安装）。
+- **内置工具箱 `lpt`**：本仓库自带的 Go 单二进制 CLI（含按需懒启动 daemon），提供跨平台安全回收站（`lpt trash`，支持 Windows / Linux / WSL）、Tavily 检索抓取（`lpt tavily`）与跨 Agent 历史检索（`lpt mem`）。
+  - 安装/构建：Windows 运行 `go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`，Linux 运行 `CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/lpt ./cmd/lpt`（或从 GitHub Release 下载预编译二进制，或 `go install github.com/cheng6563/litepowers/cmd/lpt@latest`），并将二进制所在目录加入 `PATH`。
+  - 配置：复制 [lpt.toml.example](lpt.toml.example) 为项目根目录 `lpt.toml`（已加入 `.gitignore`；若通过 `go install` 或 Release 独立放置，可放在 `lpt` 可执行文件同目录，或通过 `LPT_CONFIG` / `--config` 指定），按需配置 `[network].proxy` 与 `[tavily].keys`。
 - **MCP 服务**：
-  - `move_to_recycle_bin`（安全删除到系统回收站）：<https://github.com/cheng6563/move_to_recycle_bin>
   - `cascade`（SSH/Docker 远端操作与传文件）：<https://github.com/cheng6563/cascade-mcp>
 - **本地网络代理**：主提示词默认本地代理监听在 `127.0.0.1:30808`（并附带 Docker Hub 镜像反代约定），请保证该端口可用，或按实际环境修改。
 
@@ -32,6 +34,7 @@ Windows PowerShell 主提示词与轻量通用方法论 Skill 集。
 ## 验证
 
 - `python3 scripts/validate.py`：检查技能元数据、本地链接、清单与发布工作流。
+- `go test ./...`：运行 `lpt` 配置、回收站、Tavily、历史检索与守护进程单测。
 - `python3 -m unittest discover -s skills/skill-authoring/tests`：运行技能校验、打包与评测测试。
 - worktree 脚本回归见 [脚本回归测试说明](tests/README.md)。
 

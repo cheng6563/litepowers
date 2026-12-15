@@ -1,0 +1,35 @@
+# lpt 本机主配置模板。
+# 复制本文件为同目录下的 lpt.toml（已加入 .gitignore）后按需修改。
+# 查找顺序：--config > LPT_CONFIG > 可执行文件同目录/上级目录 lpt.toml > 当前目录 lpt.toml。
+
+[network]
+# 所有对外 HTTP 请求（如 tavily）统一使用的代理。
+# 留空时回退系统 HTTP_PROXY/HTTPS_PROXY；填 "direct" 可强制直连忽略系统代理。
+# 示例：proxy = "http://127.0.0.1:30808"
+proxy = ""
+# 默认网络请求超时（秒）。
+timeout_sec = 30
+
+[tavily]
+# 支持填写多个 Tavily API Key，按随机起点轮询并在 401/403/429/432 时自动切换。
+# 也可通过环境变量 TAVILY_API_KEYS（逗号分隔）或 TAVILY_API_KEY 提供。
+keys = []
+
+[mem]
+# SQLite 索引与运行日志缓存目录；留空时使用系统缓存目录（Windows: %LOCALAPPDATA%/lpt，Linux: ~/.cache/lpt）。
+cache_dir = ""
+# 自动增量扫描节流间隔（秒）。
+scan_interval_sec = 60
+# 首次空库查询时等待扫描的最长时间（秒）。
+first_scan_wait_sec = 25
+# 可选：覆盖各 Agent 历史目录扫描根；留空自动扫描本机 Pi、Codex、Claude、Antigravity、DSH 默认路径。
+# [[mem.roots]]
+# agent = "pi"
+# dir = "C:/Users/you/.pi/agent/sessions"
+# memory = false
+
+[daemon]
+# 懒启动后台守护进程无请求自动退出时间（秒）。
+idle_timeout_sec = 600
+# 可选：自定义本地 IPC 地址（Windows 为 Named Pipe 名，Linux 为 Unix Socket 路径）。
+socket = ""

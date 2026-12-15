@@ -27,6 +27,12 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check --quiet PyYAML==6.0.2
       - name: Validate manifests, skills, README, and workflow
         run: python3 scripts/validate.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Go unit tests
+        run: go test ./...
 
   release:
     if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
@@ -38,6 +44,11 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - name: Fast-forward and revalidate latest main
         id: prepare
         env:
@@ -47,13 +58,25 @@ jobs:
           git reset --hard origin/main
           python3 -m pip install --disable-pip-version-check --quiet PyYAML==6.0.2
           python3 scripts/validate.py
+          go test ./...
 
           cur=$(jq -r .version .claude-plugin/plugin.json)
           tag="v${cur}"
           if git log -1 --format=%s | grep -Fq '[skip ci]'; then
-            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null && ! gh release view "$tag" >/dev/null 2>&1; then
-              echo "action=recover" >> "$GITHUB_OUTPUT"
-              echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+              if ! gh release view "$tag" >/dev/null 2>&1; then
+                echo "action=recover" >> "$GITHUB_OUTPUT"
+                echo "tag=$tag" >> "$GITHUB_OUTPUT"
+              else
+                assets=$(gh release view "$tag" --json assets --jq '.assets | length' 2>/dev/null || echo 0)
+                if [ "${assets:-0}" -lt 3 ]; then
+                  echo "action=recover" >> "$GITHUB_OUTPUT"
+                  echo "tag=$tag" >> "$GITHUB_OUTPUT"
+                else
+                  echo "action=none" >> "$GITHUB_OUTPUT"
+                  echo "最新 main 已发布且资产完整，无需重复递增版本。"
+                fi
+              fi
             else
               echo "action=none" >> "$GITHUB_OUTPUT"
               echo "最新 main 已发布，无需重复递增版本。"
@@ -96,3 +119,19 @@ jobs:
         run: |
           tag="${PUBLISH_TAG:-$RECOVER_TAG}"
           gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --generate-notes
+
+      - name: Build and upload lpt release binaries
+        if: steps.prepare.outputs.action == 'publish' || steps.prepare.outputs.action == 'recover'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISH_TAG: ${{ steps.bump.outputs.tag }}
+          RECOVER_TAG: ${{ steps.prepare.outputs.tag }}
+        run: |
+          tag="${PUBLISH_TAG:-$RECOVER_TAG}"
+          mkdir -p dist-bin
+          ldflags="-s -w -X main.Version=${tag}"
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags "$ldflags" -o dist-bin/lpt-windows-amd64.exe ./cmd/lpt
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags "$ldflags" -o dist-bin/lpt-linux-amd64 ./cmd/lpt
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags "$ldflags" -o dist-bin/lpt-linux-arm64 ./cmd/lpt
+          (cd dist-bin && sha256sum lpt-windows-amd64.exe lpt-linux-amd64 lpt-linux-arm64 > SHA256SUMS.txt)
+          gh release upload "$tag" dist-bin/lpt-windows-amd64.exe dist-bin/lpt-linux-amd64 dist-bin/lpt-linux-arm64 dist-bin/SHA256SUMS.txt --clobber

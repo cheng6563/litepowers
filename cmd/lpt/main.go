@@ -1,0 +1,573 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/cheng6563/litepowers/internal/config"
+	"github.com/cheng6563/litepowers/internal/daemon"
+	"github.com/cheng6563/litepowers/internal/logx"
+	"github.com/cheng6563/litepowers/internal/mem"
+	"github.com/cheng6563/litepowers/internal/tavily"
+	"github.com/cheng6563/litepowers/internal/trash"
+)
+
+// Version 在构建时通过 -ldflags "-X main.Version=..." 注入。
+var Version = "dev"
+
+type globalOpts struct {
+	configPath string
+	noDaemon   bool
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	opts, rest, err := extractGlobalFlags(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "参数错误：%v\n", err)
+		return 2
+	}
+	if len(rest) == 0 || rest[0] == "-h" || rest[0] == "--help" || rest[0] == "help" {
+		printRootUsage(stdout)
+		return 0
+	}
+
+	sub := rest[0]
+	subArgs := rest[1:]
+	if sub == "version" || sub == "--version" || sub == "-v" {
+		fmt.Fprintf(stdout, "lpt %s\n", Version)
+		return 0
+	}
+
+	switch sub {
+	case "trash":
+		return runTrash(subArgs, opts, stdout, stderr)
+	case "tavily":
+		return runTavily(subArgs, opts, stdout, stderr)
+	case "mem":
+		return runMem(subArgs, opts, stdout, stderr)
+	case "daemon":
+		return runDaemon(subArgs, opts, stdout, stderr)
+	case "config":
+		return runConfig(subArgs, opts, stdout, stderr)
+	default:
+		fmt.Fprintf(stderr, "未知子命令：%s（运行 lpt --help 查看用法）\n", sub)
+		return 2
+	}
+}
+
+// extractGlobalFlags 在 -- 之前提取全局选项（--config、--no-daemon），支持前置或后置写法。
+func extractGlobalFlags(args []string) (globalOpts, []string, error) {
+	var opts globalOpts
+	rest := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		switch {
+		case a == "--no-daemon":
+			opts.noDaemon = true
+		case a == "--config":
+			if i+1 >= len(args) {
+				return opts, nil, errors.New("--config 缺少路径参数")
+			}
+			opts.configPath = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--config="):
+			opts.configPath = strings.TrimPrefix(a, "--config=")
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return opts, rest, nil
+}
+
+// reorderFlags 允许位置参数与 flag 任意混排，并保留 -- 之后的原样位置参数（如 `-foo` 文件名）。
+func reorderFlags(args []string, valueFlags map[string]bool) []string {
+	var flags, pos []string
+	var afterDoubleDash []string
+	hasDoubleDash := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			hasDoubleDash = true
+			afterDoubleDash = append(afterDoubleDash, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flags = append(flags, a)
+			if !strings.Contains(a, "=") {
+				name := strings.TrimLeft(a, "-")
+				if valueFlags[name] && i+1 < len(args) {
+					i++
+					flags = append(flags, args[i])
+				}
+			}
+			continue
+		}
+		pos = append(pos, a)
+	}
+	out := append(flags, pos...)
+	if hasDoubleDash {
+		out = append(out, "--")
+		out = append(out, afterDoubleDash...)
+	}
+	return out
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-h" || a == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+func loadConfigOrPrint(opts globalOpts, stderr io.Writer) (*config.Config, *logx.Logger, bool) {
+	cfg, err := config.Load(opts.configPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "加载配置失败：%v\n", err)
+		return nil, nil, false
+	}
+	return cfg, logx.New(cfg.Mem.CacheDir), true
+}
+
+func writeJSONOut(w io.Writer, v any) int {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func printRootUsage(w io.Writer) {
+	fmt.Fprint(w, `lpt - litepowers 跨平台命令行工具箱
+
+用法:
+  lpt [--config <lpt.toml>] [--no-daemon] <命令> [参数...]
+
+命令:
+  trash <path...>            将文件、目录或符号链接安全移入系统回收站
+  tavily search|extract ...  网页搜索与正文抓取（走主配置统一代理与多 Key 轮询）
+  mem search|read|status|sync 跨 Agent 历史会话与记忆检索（自动懒启动 daemon）
+  daemon status|stop|run     查看或控制本地懒启动守护进程
+  config path|show           查看当前命中的就地 lpt.toml 与脱敏配置
+  version                    显示版本号
+`)
+}
+
+func runTrash(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("lpt trash", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
+	if err := fs.Parse(reorderFlags(args, nil)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	paths := fs.Args()
+	if len(paths) == 0 {
+		fmt.Fprintln(stderr, "用法：lpt trash [--json] [--] <path1> [path2 ...]")
+		return 2
+	}
+	// trash 不依赖网络/索引配置；即使 lpt.toml 损坏也降级默认日志目录，确保安全删除始终可用。
+	cacheDir := config.DefaultCacheDirOnly()
+	if cfg, err := config.Load(opts.configPath); err == nil {
+		cacheDir = cfg.Mem.CacheDir
+	}
+	res := trash.Move(paths, logx.New(cacheDir))
+	if *asJSON {
+		_ = writeJSONOut(stdout, res)
+		return res.ExitCode
+	}
+	for _, r := range res.Results {
+		tag := "[OK]"
+		if !r.OK {
+			tag = "[FAIL]"
+		}
+		fmt.Fprintf(stdout, "%s %s: %s\n", tag, r.Path, r.Message)
+	}
+	return res.ExitCode
+}
+
+func runTavily(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, `用法:
+  lpt tavily search <query> [--depth basic|advanced] [--max 5] [--topic general|news] [--no-answer] [--raw]
+  lpt tavily extract <url1> [url2 ...]
+`)
+		return 0
+	}
+	switch args[0] {
+	case "search":
+		fs := flag.NewFlagSet("lpt tavily search", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		depth := fs.String("depth", "basic", "搜索深度：basic 或 advanced")
+		maxRes := fs.Int("max", 5, "结果条数（1-10）")
+		topic := fs.String("topic", "general", "主题：general 或 news")
+		noAnswer := fs.Bool("no-answer", false, "不返回摘要回答")
+		raw := fs.Bool("raw", false, "包含原始网页正文")
+		if err := fs.Parse(reorderFlags(args[1:], map[string]bool{"depth": true, "max": true, "topic": true})); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		query := strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if query == "" {
+			fmt.Fprintln(stderr, "用法：lpt tavily search <query> [--depth basic|advanced] [--max 5] [--topic general|news] [--no-answer] [--raw]")
+			return 2
+		}
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return 1
+		}
+		client, err := tavily.NewClient(cfg, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "初始化 Tavily 客户端失败：%v\n", err)
+			return 1
+		}
+		res, err := client.Search(context.Background(), tavily.SearchRequest{
+			Query:             query,
+			SearchDepth:       *depth,
+			MaxResults:        *maxRes,
+			IncludeAnswer:     !*noAnswer,
+			IncludeRawContent: *raw,
+			Topic:             *topic,
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "Tavily 搜索失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, res)
+
+	case "extract":
+		fs := flag.NewFlagSet("lpt tavily extract", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		urls := fs.Args()
+		if len(urls) == 0 {
+			fmt.Fprintln(stderr, "用法：lpt tavily extract <url1> [url2 ...]")
+			return 2
+		}
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return 1
+		}
+		client, err := tavily.NewClient(cfg, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "初始化 Tavily 客户端失败：%v\n", err)
+			return 1
+		}
+		res, err := client.Extract(context.Background(), urls)
+		if err != nil {
+			fmt.Fprintf(stderr, "Tavily 抓取失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, res)
+
+	default:
+		fmt.Fprintf(stderr, "未知 tavily 子命令：%s（支持 search、extract）\n", args[0])
+		return 2
+	}
+}
+
+func runMem(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, `用法:
+  lpt mem search <query> [--limit 8] [--agent pi|codex|claude|antigravity|dsh] [--kind all|memory|session|tool] [--tool ...] [--project ...] [--session ...] [--after YYYY-MM-DD] [--before YYYY-MM-DD]
+  lpt mem read <id> [--query ...] [--offset N] [--around 0-5] [--max-chars 4000] [--no-fold]
+  lpt mem status
+  lpt mem sync [--rebuild]
+`)
+		return 0
+	}
+
+	callOrFallback := func(cfg *config.Config, logger *logx.Logger, longOp bool, method, path string, reqBody, out any, local func(*mem.Service) error) error {
+		if !opts.noDaemon {
+			client := daemon.NewClient(cfg, opts.configPath, logger)
+			var err error
+			if longOp {
+				err = client.CallLong(context.Background(), method, path, reqBody, out)
+			} else {
+				err = client.Call(context.Background(), method, path, reqBody, out)
+			}
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, daemon.ErrUnavailable) {
+				return err
+			}
+			logger.Info("mem.daemon.fallback", "守护进程不可用，降级为本地直连索引", map[string]any{"error": err.Error()})
+		}
+		svc, err := mem.OpenService(cfg.Mem, logger)
+		if err != nil {
+			return err
+		}
+		defer svc.Close()
+		return local(svc)
+	}
+
+	switch args[0] {
+	case "search":
+		fs := flag.NewFlagSet("lpt mem search", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		limit := fs.Int("limit", 8, "返回条数上限（1-20）")
+		agent := fs.String("agent", "", "限定 Agent")
+		kind := fs.String("kind", "all", "类型：all/memory/session/tool")
+		tool := fs.String("tool", "", "按工具名过滤")
+		project := fs.String("project", "", "按项目路径过滤")
+		session := fs.String("session", "", "按会话 ID 过滤")
+		after := fs.String("after", "", "最早日期 YYYY-MM-DD")
+		before := fs.String("before", "", "最晚日期 YYYY-MM-DD")
+		valFlags := map[string]bool{
+			"limit": true, "agent": true, "kind": true, "tool": true,
+			"project": true, "session": true, "after": true, "before": true,
+		}
+		if err := fs.Parse(reorderFlags(args[1:], valFlags)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		query := strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if query == "" {
+			fmt.Fprintln(stderr, "用法：lpt mem search <query> [--agent ...] [--kind ...] [--limit 8]")
+			return 2
+		}
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return 1
+		}
+		req := mem.SearchOptions{
+			Query:   query,
+			Limit:   *limit,
+			Agent:   *agent,
+			Kind:    *kind,
+			Tool:    *tool,
+			Project: *project,
+			Session: *session,
+			After:   *after,
+			Before:  *before,
+		}
+		var resp mem.SearchResponse
+		err := callOrFallback(cfg, logger, false, http.MethodPost, "/mem/search", req, &resp, func(svc *mem.Service) error {
+			r, err := svc.Search(req)
+			if err != nil {
+				return err
+			}
+			resp = *r
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "检索失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, resp)
+
+	case "read":
+		fs := flag.NewFlagSet("lpt mem read", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		query := fs.String("query", "", "在正文内定位关键词")
+		offset := fs.Int("offset", -1, "起始字符偏移")
+		around := fs.Int("around", 0, "同会话前后相邻片段数（0-5）")
+		maxChars := fs.Int("max-chars", 4000, "单页最大字符数（1-12000）")
+		noFold := fs.Bool("no-fold", false, "禁用超长代码块折叠，返回原始内容")
+		valFlags := map[string]bool{"query": true, "offset": true, "around": true, "max-chars": true}
+		if err := fs.Parse(reorderFlags(args[1:], valFlags)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, "用法：lpt mem read <id> [--query ...] [--offset N] [--around 0-5] [--max-chars 4000] [--no-fold]")
+			return 2
+		}
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return 1
+		}
+		foldCode := !*noFold
+		req := mem.ReadOptions{
+			ID:       fs.Arg(0),
+			Query:    *query,
+			Around:   *around,
+			MaxChars: *maxChars,
+			FoldCode: &foldCode,
+		}
+		if *offset >= 0 {
+			v := *offset
+			req.Offset = &v
+		}
+		var resp mem.ReadResult
+		err := callOrFallback(cfg, logger, false, http.MethodPost, "/mem/read", req, &resp, func(svc *mem.Service) error {
+			r, err := svc.Read(req)
+			if err != nil {
+				return err
+			}
+			resp = *r
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "读取失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, resp)
+
+	case "status":
+		if hasHelpFlag(args[1:]) {
+			fmt.Fprintln(stdout, "用法：lpt mem status（查看跨 Agent 历史索引库与扫描进度）")
+			return 0
+		}
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return 1
+		}
+		var resp mem.ServiceStatus
+		err := callOrFallback(cfg, logger, false, http.MethodGet, "/mem/status", nil, &resp, func(svc *mem.Service) error {
+			r, err := svc.Status()
+			if err != nil {
+				return err
+			}
+			resp = *r
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "查询状态失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, resp)
+
+	case "sync":
+		fs := flag.NewFlagSet("lpt mem sync", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		rebuild := fs.Bool("rebuild", false, "清空索引库后全量重建")
+		if err := fs.Parse(reorderFlags(args[1:], nil)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return 1
+		}
+		var resp mem.ServiceStatus
+		req := map[string]bool{"rebuild": *rebuild}
+		err := callOrFallback(cfg, logger, true, http.MethodPost, "/mem/sync", req, &resp, func(svc *mem.Service) error {
+			r, err := svc.SyncNow(*rebuild)
+			if err != nil {
+				return err
+			}
+			resp = *r
+			return nil
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "同步索引失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, resp)
+
+	default:
+		fmt.Fprintf(stderr, "未知 mem 子命令：%s（支持 search、read、status、sync）\n", args[0])
+		return 2
+	}
+}
+
+func runDaemon(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, "用法：lpt daemon status | stop | run\n")
+		return 0
+	}
+	if hasHelpFlag(args[1:]) {
+		fmt.Fprintf(stdout, "用法：lpt daemon %s\n", args[0])
+		return 0
+	}
+	cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+	if !ok {
+		return 1
+	}
+	client := daemon.NewClient(cfg, opts.configPath, logger)
+	switch args[0] {
+	case "run":
+		if err := daemon.Run(cfg, logger); err != nil {
+			fmt.Fprintf(stderr, "守护进程运行失败：%v\n", err)
+			return 1
+		}
+		return 0
+	case "status":
+		info, err := client.Health(context.Background())
+		if err != nil {
+			return writeJSONOut(stdout, daemon.HealthInfo{
+				Running:    false,
+				Endpoint:   daemon.Endpoint(cfg),
+				ConfigPath: cfg.Path,
+			})
+		}
+		return writeJSONOut(stdout, info)
+	case "stop":
+		stopped, err := client.Stop(context.Background())
+		if err != nil {
+			fmt.Fprintf(stderr, "停止守护进程失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, map[string]any{"stopped": stopped, "endpoint": daemon.Endpoint(cfg)})
+	default:
+		fmt.Fprintf(stderr, "未知 daemon 子命令：%s（支持 status、stop、run）\n", args[0])
+		return 2
+	}
+}
+
+func runConfig(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, "用法：lpt config path | show\n")
+		return 0
+	}
+	if hasHelpFlag(args[1:]) {
+		fmt.Fprintf(stdout, "用法：lpt config %s\n", args[0])
+		return 0
+	}
+	cfg, _, ok := loadConfigOrPrint(opts, stderr)
+	if !ok {
+		return 1
+	}
+	switch args[0] {
+	case "path":
+		if cfg.Loaded {
+			fmt.Fprintln(stdout, cfg.Path)
+		} else {
+			fmt.Fprintln(stdout, "(未加载 lpt.toml，当前使用默认值；可复制 lpt.toml.example 为 lpt.toml)")
+		}
+		return 0
+	case "show":
+		return writeJSONOut(stdout, cfg.Sanitized())
+	default:
+		fmt.Fprintf(stderr, "未知 config 子命令：%s（支持 path、show）\n", args[0])
+		return 2
+	}
+}
