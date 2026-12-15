@@ -60,6 +60,6 @@
 
 * Python 统一用 `python3`，缺常用库可用 `pip3` 全局安装；缺 CLI 工具优先 Scoop（先核对包名与来源，必要时向人类说明）。
 * 本机已装 `rg`、`fd`、`jq` 与 `lpt`；推荐使用这些工具。
-* `lpt` 常用子命令：`lpt trash <path>...`（安全移入回收站）、`lpt tavily search "<query>" [--depth advanced] [--max 5]` / `lpt tavily extract <url...>`（网页检索抓取）、`lpt mem search "<关键词>" [--agent ...] [--kind ...]` / `lpt mem read <id> [--query ...] [--offset N] [--no-fold]`（跨 Agent 历史检索，其他参数查 `--help`）。
+* `lpt` 常用子命令：`lpt trash <path>...`（安全移入回收站）、`lpt tavily search "<query>" [--depth advanced] [--max 5]` / `lpt tavily extract <url...>`（网页检索抓取）、`lpt mem search "<关键词>"` / `lpt mem read <id>` / `lpt mem sessions` / `lpt mem export <路径|ID|链接>`（跨 Agent 历史检索与旧会话加载；导出旧会话后须完整读完 `full_file`，其他参数查 `--help`）。
 * 新建 Windows 专属文本（`.ps1/.bat/.cmd/.ini` 等）用 CRLF。
 * 国内网络环境：下载、装依赖和拉镜像优先可靠国内镜像，无合适镜像时走代理 `127.0.0.1:30808`；Docker Hub 可用 `docker.thdddr.top` 反代（`alpine` → `docker.thdddr.top/library/alpine`，支持官方账号登录）。

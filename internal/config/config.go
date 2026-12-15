@@ -60,14 +60,22 @@ type Config struct {
 	Daemon  DaemonConfig  `toml:"daemon" json:"daemon"`   // 守护进程配置
 }
 
-// DefaultRoots 返回当前用户主目录下 5 个 Agent 的默认历史扫描路径。
+// DefaultRoots 返回当前用户主目录下 5 个 Agent 的默认历史扫描路径，并遵循各客户端常用环境变量覆盖。
 func DefaultRoots(home string) []RootSpec {
-	pi := filepath.Join(home, ".pi", "agent")
-	codex := filepath.Join(home, ".codex")
-	claude := filepath.Join(home, ".claude")
-	antigravity := filepath.Join(home, ".gemini", "antigravity")
+	envOr := func(key, fallback string) string {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			return expandHome(v, home)
+		}
+		return fallback
+	}
+	pi := envOr("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
+	piSessions := envOr("PI_CODING_AGENT_SESSION_DIR", filepath.Join(pi, "sessions"))
+	codex := envOr("CODEX_HOME", filepath.Join(home, ".codex"))
+	claude := envOr("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	antigravity := envOr("ANTIGRAVITY_DIR", filepath.Join(home, ".gemini", "antigravity"))
+	dsh := envOr("DSH_HOME", filepath.Join(home, ".dsh"))
 	return []RootSpec{
-		{Agent: "pi", Dir: filepath.Join(pi, "sessions")},
+		{Agent: "pi", Dir: piSessions},
 		{Agent: "pi", Dir: filepath.Join(pi, "sessions-archive")},
 		{Agent: "pi", Dir: filepath.Join(pi, "memory"), Memory: true},
 		{Agent: "codex", Dir: filepath.Join(codex, "sessions")},
@@ -78,7 +86,7 @@ func DefaultRoots(home string) []RootSpec {
 		{Agent: "antigravity", Dir: filepath.Join(antigravity, "brain")},
 		{Agent: "antigravity", Dir: filepath.Join(antigravity, "knowledge"), Memory: true},
 		{Agent: "antigravity", Dir: filepath.Join(antigravity, "memories"), Memory: true},
-		{Agent: "dsh", Dir: filepath.Join(home, ".dsh", "sessions")},
+		{Agent: "dsh", Dir: filepath.Join(dsh, "sessions")},
 	}
 }
 

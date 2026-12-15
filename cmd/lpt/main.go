@@ -13,6 +13,7 @@ import (
 
 	"github.com/cheng6563/litepowers/internal/config"
 	"github.com/cheng6563/litepowers/internal/daemon"
+	"github.com/cheng6563/litepowers/internal/guard"
 	"github.com/cheng6563/litepowers/internal/logx"
 	"github.com/cheng6563/litepowers/internal/mem"
 	"github.com/cheng6563/litepowers/internal/tavily"
@@ -27,11 +28,23 @@ type globalOpts struct {
 	noDaemon   bool
 }
 
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runWithStdin(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithStdin(args, os.Stdin, stdout, stderr)
+}
+
+func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, rest, err := extractGlobalFlags(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "参数错误：%v\n", err)
@@ -56,6 +69,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTavily(subArgs, opts, stdout, stderr)
 	case "mem":
 		return runMem(subArgs, opts, stdout, stderr)
+	case "hook":
+		return runHook(subArgs, stdin, stdout, stderr)
 	case "daemon":
 		return runDaemon(subArgs, opts, stdout, stderr)
 	case "config":
@@ -167,7 +182,8 @@ func printRootUsage(w io.Writer) {
 命令:
   trash <path...>            将文件、目录或符号链接安全移入系统回收站
   tavily search|extract ...  网页搜索与正文抓取（走主配置统一代理与多 Key 轮询）
-  mem search|read|status|sync 跨 Agent 历史会话与记忆检索（自动懒启动 daemon）
+  mem search|read|sessions|export|status|sync 跨 Agent 历史检索与会话加载（自动懒启动 daemon）
+  hook safe-deletion [--agy] PreToolUse 安全删除守卫（读取 stdin JSON 返回决策）
   daemon status|stop|run     查看或控制本地懒启动守护进程
   config path|show           查看当前命中的就地 lpt.toml 与脱敏配置
   version                    显示版本号
@@ -301,6 +317,8 @@ func runMem(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, `用法:
   lpt mem search <query> [--limit 8] [--agent pi|codex|claude|antigravity|dsh] [--kind all|memory|session|tool] [--tool ...] [--project ...] [--session ...] [--after YYYY-MM-DD] [--before YYYY-MM-DD]
   lpt mem read <id> [--query ...] [--offset N] [--around 0-5] [--max-chars 4000] [--no-fold]
+  lpt mem sessions [--agent codex|pi|claude|antigravity|dsh] [--project ...] [--limit 20] [--root <dir>]...
+  lpt mem export <source> [--agent ...] [--scope latest|segments|full] [--format text|raw] [--output-dir <dir>] [--leaf <id>] [--root <dir>]...
   lpt mem status
   lpt mem sync [--rebuild]
 `)
@@ -439,6 +457,84 @@ func runMem(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		}
 		return writeJSONOut(stdout, resp)
 
+	case "sessions":
+		fs := flag.NewFlagSet("lpt mem sessions", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		agent := fs.String("agent", "", "限定 Agent：codex/pi/claude/antigravity/dsh")
+		project := fs.String("project", "", "项目路径子串过滤（忽略大小写）")
+		limit := fs.Int("limit", 20, "返回条数上限（必须为正数）")
+		var roots stringSliceFlag
+		fs.Var(&roots, "root", "覆盖默认会话根目录（可重复指定）")
+		valFlags := map[string]bool{"agent": true, "project": true, "limit": true, "root": true}
+		if err := fs.Parse(reorderFlags(args[1:], valFlags)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if *limit < 1 {
+			fmt.Fprintln(stderr, "参数错误：--limit 必须大于 0")
+			return 2
+		}
+		configured, logger, ok := loadSessionContext(opts, stderr)
+		if !ok {
+			return 1
+		}
+		res, err := mem.ListSessions(mem.ListSessionsOptions{
+			Agent:   *agent,
+			Project: *project,
+			Limit:   *limit,
+			Roots:   roots,
+		}, configured, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "列举会话失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, res)
+
+	case "export":
+		fs := flag.NewFlagSet("lpt mem export", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		agent := fs.String("agent", "", "限定 Agent：codex/pi/claude/antigravity/dsh")
+		scope := fs.String("scope", "latest", "导出范围：latest（最新压缩后上下文）、segments（当前分支历次压缩段）或 full（完整文件，Codex 回滚需用）")
+		format := fs.String("format", "text", "导出格式：text 或 raw")
+		outputDir := fs.String("output-dir", "", "导出目录的父目录（默认系统临时目录）")
+		leaf := fs.String("leaf", "", "指定 Pi entry ID 或 Claude UUID 分支叶子")
+		var roots stringSliceFlag
+		fs.Var(&roots, "root", "覆盖默认会话根目录（可重复指定）")
+		valFlags := map[string]bool{
+			"agent": true, "scope": true, "format": true,
+			"output-dir": true, "leaf": true, "root": true,
+		}
+		if err := fs.Parse(reorderFlags(args[1:], valFlags)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		if fs.NArg() != 1 {
+			fmt.Fprintln(stderr, "用法：lpt mem export <路径|ID|codex://threads/ID|conversation://ID> [--agent ...] [--scope latest|segments|full] [--format text|raw] [--output-dir <dir>] [--leaf <id>] [--root <dir>]...")
+			return 2
+		}
+		configured, logger, ok := loadSessionContext(opts, stderr)
+		if !ok {
+			return 1
+		}
+		res, err := mem.ExportSession(mem.ExportOptions{
+			Source:    fs.Arg(0),
+			Agent:     *agent,
+			Scope:     *scope,
+			Format:    *format,
+			OutputDir: *outputDir,
+			Leaf:      *leaf,
+			Roots:     roots,
+		}, configured, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "导出会话失败：%v\n", err)
+			return 1
+		}
+		return writeJSONOut(stdout, res)
+
 	case "status":
 		if hasHelpFlag(args[1:]) {
 			fmt.Fprintln(stdout, "用法：lpt mem status（查看跨 Agent 历史索引库与扫描进度）")
@@ -494,7 +590,51 @@ func runMem(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		return writeJSONOut(stdout, resp)
 
 	default:
-		fmt.Fprintf(stderr, "未知 mem 子命令：%s（支持 search、read、status、sync）\n", args[0])
+		fmt.Fprintf(stderr, "未知 mem 子命令：%s（支持 search、read、sessions、export、status、sync）\n", args[0])
+		return 2
+	}
+}
+
+// loadSessionContext 加载会话列举/导出所需根目录与日志器；未显式指定 --config 或 LPT_CONFIG 时配置损坏自动降级默认根目录。
+func loadSessionContext(opts globalOpts, stderr io.Writer) ([]config.RootSpec, *logx.Logger, bool) {
+	if opts.configPath != "" || strings.TrimSpace(os.Getenv("LPT_CONFIG")) != "" {
+		cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+		if !ok {
+			return nil, nil, false
+		}
+		return cfg.Mem.Roots, logger, true
+	}
+	if cfg, err := config.Load(""); err == nil {
+		return cfg.Mem.Roots, logx.New(cfg.Mem.CacheDir), true
+	}
+	return nil, logx.New(config.DefaultCacheDirOnly()), true
+}
+
+func runHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, `用法:
+  lpt hook safe-deletion [--agy] [--windows]
+`)
+		return 0
+	}
+	switch args[0] {
+	case "safe-deletion":
+		fs := flag.NewFlagSet("lpt hook safe-deletion", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		agy := fs.Bool("agy", false, "使用 Antigravity PreToolUse JSON 协议")
+		forceWin := fs.Bool("windows", false, "在非 Windows 平台上也强制启用 Windows PowerShell 守卫规则")
+		if err := fs.Parse(reorderFlags(args[1:], nil)); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return 0
+			}
+			return 2
+		}
+		return guard.RunSafeDeletion(stdin, stdout, stderr, guard.Options{
+			AgyMode:      *agy,
+			ForceWindows: *forceWin,
+		})
+	default:
+		fmt.Fprintf(stderr, "未知 hook 子命令：%s（支持 safe-deletion）\n", args[0])
 		return 2
 	}
 }

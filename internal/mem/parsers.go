@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -528,8 +527,10 @@ func uriToProjectPath(rawURI string) string {
 	if err != nil {
 		return ""
 	}
-	if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+	if len(p) >= 4 && p[0] == '/' && ((p[1] >= 'a' && p[1] <= 'z') || (p[1] >= 'A' && p[1] <= 'Z')) && p[2] == ':' && p[3] == '/' {
 		p = strings.ToUpper(p[1:2]) + p[2:]
+	} else if u.Host != "" {
+		p = "//" + u.Host + p
 	}
 	return filepath.ToSlash(p)
 }
@@ -693,21 +694,35 @@ func isSkippableZstdFrame(magic uint32) bool {
 }
 
 func zstdFrameLength(buf []byte, at int) (int, error) {
-	if len(buf)-at < 8 {
-		return -1, nil
+	rem := len(buf) - at
+	if rem < 4 {
+		magicBytes := []byte{0x28, 0xb5, 0x2f, 0xfd}
+		if bytes.Equal(buf[at:], magicBytes[:rem]) {
+			return -1, nil
+		}
+		return 0, fmt.Errorf("DSH 会话 zstd 帧头无效（偏移 %d）", at)
 	}
 	magic := binary.LittleEndian.Uint32(buf[at : at+4])
 	if isSkippableZstdFrame(magic) {
-		size := 8 + int(binary.LittleEndian.Uint32(buf[at+4:at+8]))
-		if at+size <= len(buf) {
-			return size, nil
+		if rem < 8 {
+			return -1, nil
+		}
+		size := uint64(8) + uint64(binary.LittleEndian.Uint32(buf[at+4:at+8]))
+		if uint64(at)+size <= uint64(len(buf)) {
+			return int(size), nil
 		}
 		return -1, nil
 	}
 	if magic != zstdMagic {
 		return 0, fmt.Errorf("DSH 会话 zstd 帧头无效（偏移 %d）", at)
 	}
+	if rem < 6 {
+		return -1, nil
+	}
 	fhd := buf[at+4]
+	if (fhd & 0x08) != 0 {
+		return 0, fmt.Errorf("DSH 会话 zstd 帧头保留位非法（偏移 %d）", at)
+	}
 	single := (fhd >> 5) & 1
 	checksum := (fhd >> 2) & 1
 	dictSizes := [4]int{0, 1, 2, 4}
@@ -723,6 +738,9 @@ func zstdFrameLength(buf []byte, at int) (int, error) {
 		}
 		header := uint32(buf[pos]) | uint32(buf[pos+1])<<8 | uint32(buf[pos+2])<<16
 		blockType := (header >> 1) & 3
+		if blockType == 3 {
+			return 0, fmt.Errorf("DSH 会话 zstd 块类型保留非法（偏移 %d）", pos)
+		}
 		blockSize := int(header >> 3)
 		if blockType == 1 {
 			pos += 3 + 1
@@ -747,31 +765,39 @@ func zstdFrameLength(buf []byte, at int) (int, error) {
 
 // decodeZstdFrames 按 RFC 8878 逐帧解压 DSH 追加写入的多帧 zstd，安全忽略末尾未写完帧。
 func decodeZstdFrames(buf []byte) ([]byte, error) {
+	data, _, err := decodeZstdFramesWithInfo(buf)
+	return data, err
+}
+
+// decodeZstdFramesWithInfo 逐帧解压多帧 zstd，并返回第 1-based 未写完帧号（0 表示全部完整）。
+func decodeZstdFramesWithInfo(buf []byte) ([]byte, int, error) {
 	dec, err := zstd.NewReader(nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer dec.Close()
 	var out bytes.Buffer
+	frames := 0
 	for at := 0; at < len(buf); {
 		size, err := zstdFrameLength(buf, at)
 		if err != nil {
-			return nil, err
+			return nil, 0, fmt.Errorf("Invalid zstd frame %d: %w", frames+1, err)
 		}
 		if size < 0 {
-			break
+			return out.Bytes(), frames + 1, nil
 		}
 		magic := binary.LittleEndian.Uint32(buf[at : at+4])
 		if !isSkippableZstdFrame(magic) {
 			chunk, err := dec.DecodeAll(buf[at:at+size], nil)
 			if err != nil {
-				return nil, fmt.Errorf("解压 DSH zstd 帧失败（偏移 %d）：%w", at, err)
+				return nil, 0, fmt.Errorf("Invalid zstd frame %d: %w", frames+1, err)
 			}
 			out.Write(chunk)
 		}
+		frames++
 		at += size
 	}
-	return out.Bytes(), nil
+	return out.Bytes(), 0, nil
 }
 
 func dshText(blocks any) string {
