@@ -16,6 +16,7 @@ import (
 	"github.com/cheng6563/litepowers/internal/guard"
 	"github.com/cheng6563/litepowers/internal/logx"
 	"github.com/cheng6563/litepowers/internal/mem"
+	"github.com/cheng6563/litepowers/internal/setup"
 	"github.com/cheng6563/litepowers/internal/tavily"
 	"github.com/cheng6563/litepowers/internal/trash"
 )
@@ -71,6 +72,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return runMem(subArgs, opts, stdout, stderr)
 	case "hook":
 		return runHook(subArgs, stdin, stdout, stderr)
+	case "setup":
+		return runSetup(subArgs, opts, stdout, stderr)
 	case "daemon":
 		return runDaemon(subArgs, opts, stdout, stderr)
 	case "config":
@@ -184,6 +187,7 @@ func printRootUsage(w io.Writer) {
   tavily search|extract ...  网页搜索与正文抓取（走主配置统一代理与多 Key 轮询）
   mem search|read|sessions|export|status|sync 跨 Agent 历史检索与会话加载（自动懒启动 daemon）
   hook safe-deletion [--agy] PreToolUse 安全删除守卫（读取 stdin JSON 返回决策）
+  setup [--dry-run] [--proxy ...] Windows 内置 Scoop 安装器（走代理自动补齐 scoop/rg/fd/jq/python）
   daemon status|stop|run     查看或控制本地懒启动守护进程
   config path|show           查看当前命中的就地 lpt.toml 与脱敏配置
   version                    显示版本号
@@ -710,4 +714,87 @@ func runConfig(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "未知 config 子命令：%s（支持 path、show）\n", args[0])
 		return 2
 	}
+}
+
+func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(stdout, `用法:
+  lpt setup [--dry-run] [--json] [--proxy <url|direct>] [--packages <pkg1,pkg2>] [--force] [--run-as-admin]
+
+说明:
+  在 Windows 上自动通过代理补齐 Scoop 与常用 CLI 工具（默认：ripgrep、fd、jq、python），
+  并将同款代理持久化保存到 scoop config proxy。
+  代理优先顺序：--proxy > lpt.toml [network].proxy > HTTP_PROXY/HTTPS_PROXY。
+`)
+		return 0
+	}
+	fs := flag.NewFlagSet("lpt setup", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dryRun := fs.Bool("dry-run", false, "仅检测缺失依赖与代理配置，不执行安装")
+	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
+	force := fs.Bool("force", false, "即使本机已检测到命令也通过 Scoop 强制安装")
+	runAsAdmin := fs.Bool("run-as-admin", false, "强制为 Scoop 安装脚本附加 -RunAsAdmin")
+	proxy := fs.String("proxy", "", "临时覆盖代理地址（示例：http://127.0.0.1:30808 或 direct）")
+	var packages stringSliceFlag
+	fs.Var(&packages, "packages", "指定要安装的 Scoop 包名，支持逗号分隔或重复传入（默认 ripgrep,fd,jq,python）")
+
+	valueFlags := map[string]bool{"proxy": true, "packages": true}
+	if err := fs.Parse(reorderFlags(args, valueFlags)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(fs.Args()) > 0 {
+		fmt.Fprintf(stderr, "不支持的位置参数：%s（请使用 --packages 指定包名）\n", strings.Join(fs.Args(), " "))
+		return 2
+	}
+
+	cfg, logger, ok := loadConfigOrPrint(opts, stderr)
+	if !ok {
+		return 1
+	}
+
+	res, err := setup.Run(context.Background(), cfg, setup.Options{
+		DryRun:     *dryRun,
+		Force:      *force,
+		RunAsAdmin: *runAsAdmin,
+		Proxy:      *proxy,
+		Packages:   packages,
+	}, logger)
+	if *asJSON {
+		out := struct {
+			setup.Result
+			Error string `json:"error,omitempty"`
+		}{Result: res}
+		if err != nil {
+			out.Error = err.Error()
+		}
+		_ = writeJSONOut(stdout, out)
+		if err != nil {
+			return 1
+		}
+		return 0
+	}
+
+	fmt.Fprintf(stdout, "平台：%s | 代理：%s (%s) | Scoop：%s", res.Platform, res.ProxyUsed, res.ProxyStatus, res.ScoopStatus)
+	if res.ScoopPath != "" {
+		fmt.Fprintf(stdout, " (%s)", res.ScoopPath)
+	}
+	fmt.Fprintln(stdout)
+	for _, t := range res.Tools {
+		line := fmt.Sprintf("  - %-8s (%-7s): %s", t.Package, t.Command, t.Status)
+		if t.Path != "" {
+			line += " [" + t.Path + "]"
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	for _, note := range res.Notes {
+		fmt.Fprintf(stdout, "提示：%s\n", note)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "安装失败：%v\n", err)
+		return 1
+	}
+	return 0
 }

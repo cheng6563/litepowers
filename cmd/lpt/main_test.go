@@ -113,3 +113,25 @@ func TestMemSessionsAndExportCLI(t *testing.T) {
 		t.Fatalf("显式无效 LPT_CONFIG 应报错，实际退出码 0 stdout=%q", stdout.String())
 	}
 }
+
+func TestSetupCLIHelpAndDryRun(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"setup", "--help"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "lpt setup") {
+		t.Fatalf("lpt setup --help 异常：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"setup", "--dry-run", "--json", "--proxy", "http://127.0.0.1:30808"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), `"dry_run": true`) {
+		t.Fatalf("lpt setup --dry-run --json 失败：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"setup", "--dry-run", "--proxy", "socks5://127.0.0.1:1080"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("非法 socks5 代理应报错，实际退出码 0 stdout=%q", stdout.String())
+	}
+}
