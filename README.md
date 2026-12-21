@@ -4,7 +4,7 @@
 
 Agent 轻量底座：单二进制工具箱 `lpt`（工具本身支持跨平台）、5 个通用方法论 Skills，以及面向 Windows 原生 PowerShell 的全局主提示词（[prompts/AGENTS.powershell.md](prompts/AGENTS.powershell.md)）。
 
-> **一键交给新 Agent 安装**：在全新环境中把本仓库或本 README 交给当前 Agent，直接说 **「帮我安装这个 litepowers」** 即可。
+> **一键交给 Agent 安装或更新**：在 Windows 原生 PowerShell 环境中把本仓库或本 README 交给当前 Agent，直接说 **「帮我安装这个 litepowers」** 或 **「帮我更新这个 litepowers」** 即可。
 
 ---
 
@@ -72,6 +72,18 @@ lpt setup --proxy http://127.0.0.1:30808
 - `scoop --version`、`lpt --help`、`git --version`、`python3 --version`、`rg --version`、`fd --version`、`jq --version` 可正常执行。
 - 当前 Agent 的全局主提示词已正确链接/导入且无重复加载。
 - 5 个通用 Skills 已位于当前 Agent 可发现的全局技能路径。
+
+## 更新
+
+收到类似「帮我更新这个 litepowers」的指令时，按以下顺序就地升级，**不要重复询问模型绑定或重建已有软链**：
+
+1. **停止后台进程**：先执行 `lpt daemon stop`，避免 Windows 下覆盖 `lpt.exe` 时文件被占用。
+2. **更新 `lpt.exe`**（按原安装方式三选一，经 `http://127.0.0.1:30808` 代理）：
+   - Release 二进制：从 [Releases](https://github.com/cheng6563/litepowers/releases) 下载最新 `windows/amd64` 二进制覆盖原 `lpt.exe`；
+   - Go 安装：`go install github.com/cheng6563/litepowers/cmd/lpt@latest`；
+   - 源码仓：在仓库根目录 `git pull`，再执行 `go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`。
+3. **刷新资产**：执行 `lpt setup`，自动更新 `~/.agents/skills/` 与合并后的 `AGENTS*.md`，原有 `~/.config/lpt/prompts/` 本机追加内容和 Agent 软链保持不变（仅在输出提示路径变更时核对软链）。
+4. **确认版本**：执行 `lpt version` 确认升级生效并向用户汇报。
 
 ---
 
