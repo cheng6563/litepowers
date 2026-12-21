@@ -2,80 +2,93 @@
 
 [![release](https://img.shields.io/github/v/release/cheng6563/litepowers)](https://github.com/cheng6563/litepowers/releases)
 
-跨平台 Agent 轻量底座：单二进制工具箱 `lpt`、5 个通用方法论 Skills，以及 Windows PowerShell 全局主提示词。
+Agent 轻量底座：单二进制工具箱 `lpt`（工具本身支持跨平台）、5 个通用方法论 Skills，以及面向 Windows 原生 PowerShell 的全局主提示词（[prompts/AGENTS.powershell.md](prompts/AGENTS.powershell.md)）。
 
-> **交给任意 Agent 安装**：打开你的编码 Agent（如 Kiro、Claude Code、Codex、Pi、Antigravity、Cursor），把本仓库或本 README 交给它并说：
-> **「帮我安装 litepowers，按 README 和 `lpt setup` 输出的指导完成配置。」**
+> **一键交给新 Agent 安装**：在全新环境中把本仓库或本 README 交给当前 Agent，直接说 **「帮我安装这个 litepowers」** 即可。
 
 ---
 
-## 快速安装
+## 安装与接入指南（面向 Agent 与人类）
 
-### 1. 获取 `lpt` 并加入 `PATH`
+### 前置条件
 
-任选一种方式获取单二进制 `lpt`（内置主提示词与全部通用技能，支持脱离仓库独立运行）：
+执行安装前请先核对以下环境要求，不满足时先向用户确认并处理后再继续：
 
-- **GitHub Release（推荐，零编译依赖）**：从 [Releases](https://github.com/cheng6563/litepowers/releases) 下载对应平台二进制（`windows/amd64`、`linux/amd64`、`linux/arm64`），重命名为 `lpt.exe` / `lpt` 并放入 `PATH` 目录（如 `~/.local/bin`）。
+- **Windows 原生 PowerShell**：仅适用于 Windows，且 Agent 须直接运行在原生 PowerShell（`pwsh` 或 `powershell.exe`）环境中；**禁止在 Git Bash 中套壳调用 PowerShell**。
+- **本地翻墙代理（30808 端口）**：本机须已启动可用的翻墙代理并暴露 `127.0.0.1:30808`（`http://127.0.0.1:30808`），后续下载二进制、安装 Scoop 与拉取依赖均通过该代理进行。
+
+当收到类似「帮我安装这个 litepowers」的指令时，请按以下顺序自动完成基础环境、工具、主提示词与 Skills 的安装和接入，**始终依据当前 Agent 自身的全局配置规范定位目标路径**，不要硬编码或修改其他无关 Agent 的目录。
+
+### 1. 安装 `lpt` 并加入 `PATH`
+
+`lpt` 内置主提示词与全部通用 Skills，可脱离仓库独立运行。任选一种方式获取并放到 `PATH` 目录（如 `~/.local/bin`，若不在 `PATH` 中则一并加入）：
+
+- **GitHub Release（推荐，零编译依赖）**：从 [Releases](https://github.com/cheng6563/litepowers/releases) 下载 `windows/amd64` 二进制，命名为 `lpt.exe`。
 - **Go 安装**：`go install github.com/cheng6563/litepowers/cmd/lpt@latest`
-- **源码构建**：
-  - Windows：`go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`
-  - Linux：`CGO_ENABLED=0 go build -ldflags="-s -w" -o bin/lpt ./cmd/lpt`
+- **源码构建**（已在仓库目录内）：`go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`
 
-### 2. 配置代理与密钥（可选）
+### 2. 配置代理与密钥
 
-复制 [lpt.toml.example](lpt.toml.example) 为 `lpt.toml`（已加入 `.gitignore`），放到仓库根目录或 `lpt` 可执行文件同目录（亦可通过 `LPT_CONFIG` / `--config` 指定），按需填写 `[network].proxy` 与 `[tavily].keys`。
+复制 [lpt.toml.example](lpt.toml.example) 为 `lpt.toml`（放到仓库根目录或 `lpt` 同目录，也可用 `LPT_CONFIG` / `--config` 指定），将 `[network].proxy` 设为 `http://127.0.0.1:30808`，并按需填写 `[tavily].keys`。
 
-> 若未创建 `lpt.toml`，也可在下一步通过 `--proxy http://127.0.0.1:30808` 或系统环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 传入代理。
+> 若暂未创建 `lpt.toml`，也可在下一步通过 `--proxy http://127.0.0.1:30808` 或环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 传入代理。
 
-### 3. 运行 `lpt setup`
+### 3. 补齐基础工具并导出通用资产
 
 ```powershell
 # 先预览计划（不写入、不安装）
-lpt setup --dry-run
+lpt setup --dry-run --proxy http://127.0.0.1:30808
 
-# 执行安装与通用资产导出（可加 --proxy 临时覆盖）
-lpt setup
+# 执行安装与通用资产导出（已配置 lpt.toml 时可省略 --proxy）
+lpt setup --proxy http://127.0.0.1:30808
 ```
 
-`lpt setup` 会自动完成以下跨工具通用步骤：
-1. **补齐常用 CLI（Windows）**：未装 `scoop` 时自动走代理安装，并将同款代理持久化写入 `scoop config proxy`，再补齐缺失的 `ripgrep`（`rg`）、`fd`、`jq`、`python`（含 `python3` / `pip3`）。Linux/macOS 会跳过 Scoop 并提示按系统包管理器安装。
-2. **部署通用技能**：将 5 个内置技能导出到 `~/.agents/skills/`（若检测到该目录已通过嵌套技能包托管则自动跳过，避免重复写入）。
-3. **输出接入指引**：打印本机主提示词的绝对路径与安全删除守卫 Hook 命令，供第 4 步按当前 Agent 完成接入。
+`lpt setup` 会自动完成（如需程序化读取结果可加 `--json`）：
+- **基础 CLI 工具**：若缺少 `scoop` 会自动经代理安装并持久化写入 `scoop config proxy`，再补齐缺失的 `rg`（`ripgrep`）、`fd`、`jq`、`python3`（含 `pip3`）。
+- **导出通用技能**：将 5 个内置 Skills 导出到 `~/.agents/skills/`（若检测到已由嵌套技能包托管则自动跳过）。
+- **输出本机路径与合并提示词**：定位基线主提示词；若本机追加目录（默认 `~/.config/lpt/prompts`，可在 `lpt.toml` 的 `[prompt].local_dir` 覆盖，不进 git）中存在 `local.md` 或按工具拆分的 `<工具名>.md`，会自动合并输出到缓存目录（`AGENTS.md` / `AGENTS.<工具名>.md`），并打印主提示词路径、本机追加提示词目录与安全删除守卫 Hook 命令。
 
-### 4. 按 `lpt setup` 指引接入当前 Agent
+另外，**检查并补齐 `git`**（`lpt setup` 默认不装 `git`）：执行 `git --version`，若缺失则运行 `scoop install git` 一并安装。
 
-不同 Agent 读取全局提示词、技能与 Hook 的位置各不相同，`lpt setup` 不会篡改各工具私有配置，也不会写入 `~/.agents/AGENTS.md` 以避免重复加载。请按 `lpt setup` 输出的实际路径完成以下三项（或交给当前 Agent 自动完成）：
+### 4. 接入当前 Agent
 
-- **主提示词**（源文件：[prompts/AGENTS.powershell.md](prompts/AGENTS.powershell.md)，独立二进制运行由 `lpt setup` 输出导出路径）：
-  仅软链、导入或合并到当前 Agent 读取的**唯一全局提示词文件**：
-  - Kiro：`~/.kiro/steering/AGENTS.md`
-  - Claude Code：在 `~/.claude/CLAUDE.md` 中使用 `@<主提示词路径>` 导入
-  - Codex：`~/.codex/AGENTS.md`
-  - Pi：`~/.pi/agent/AGENTS.md`
-  - Antigravity：`~/.gemini/config/GEMINI.md`
-  - DeepSeek Harness：`~/.dsh/AGENTS.md`
-- **通用技能**：已落在 `~/.agents/skills/`；若当前 Agent 不原生扫描该目录（例如 Kiro 读 `~/.kiro/skills/`、Claude Code 读 `~/.claude/skills/`），将其软链或添加到对应全局技能目录。
-- **安全删除守卫 Hook**：在当前 Agent 的 Shell / PowerShell / Bash `PreToolUse` 钩子中配置：
-  - 通用（Claude 风格 JSON）：`<lpt绝对路径> hook safe-deletion`
-  - Antigravity：`<lpt绝对路径> hook safe-deletion --agy`
-- **可选 MCP**：如需 SSH / Docker 远端操作与传文件，可搭配 [cascade-mcp](https://github.com/cheng6563/cascade-mcp)。
+请查询并遵循**当前 Agent 自身的全局配置机制**完成以下接入：
+
+1. **按需配置本机追加提示（如轻量/low 子代理模型绑定）**：
+   - 若当前 Agent 支持在委派子代理时指定模型/推理档，先向用户询问：**「是否需要为当前工具绑定固定的轻量（low）子代理模型或补充专属提示？（留空则直接沿用通用规则）」**。
+   - 若用户指定了内容，将其写入 `lpt setup` 输出的「本机追加提示词目录」（默认 `~/.config/lpt/prompts`）下的 `<当前工具名>.md`（或跨工具共用的 `local.md`，均不进 git），然后重跑一次 `lpt setup` 生成合并后的 `AGENTS.<当前工具名>.md`。以后修改内容只需改该本地 `.md` 并重跑 `lpt setup`；若新增或移除 `local.md` 导致基线路径变化，按 `lpt setup` 输出的新路径核对软链即可。
+2. **主提示词（`AGENTS.md`）**：
+   - 若第 1 步生成了当前工具专属的合并产物（`AGENTS.<当前工具名>.md`），使用该路径；否则使用 `lpt setup` 输出的「主提示词」基线路径。
+   - 将其软链、导入或合并到**当前 Agent 读取的唯一全局指令文件**，避免多处重复加载。
+3. **通用 Skills**：
+   - 通用技能已就绪于 `~/.agents/skills/`（共 5 个）。
+   - 若当前 Agent 原生扫描 `~/.agents/skills/` 则无需额外操作；否则将技能目录软链或注册到当前 Agent 的全局技能目录，避免重复复制导致版本漂移。
+4. **安全删除守卫 Hook（推荐）**：
+   - 若当前 Agent 支持命令执行前（`PreToolUse` 类）钩子，将其指向 `lpt setup` 指引中输出的 `<lpt绝对路径> hook safe-deletion`（各参数见 `lpt hook safe-deletion --help`）。
+
+### 5. 验证结果
+
+确认以下项目均已就绪并向用户汇报结果：
+- `scoop --version`、`lpt --help`、`git --version`、`python3 --version`、`rg --version`、`fd --version`、`jq --version` 可正常执行。
+- 当前 Agent 的全局主提示词已正确链接/导入且无重复加载。
+- 5 个通用 Skills 已位于当前 Agent 可发现的全局技能路径。
 
 ---
 
-## `lpt` 常用子命令
+## 功能概览
+
+### `lpt` 工具箱
 
 | 命令 | 作用 |
 |---|---|
-| `lpt setup [--dry-run] [--proxy ...]` | Windows 补齐 Scoop/代理/CLI 工具、导出通用技能到 `~/.agents/skills` 并输出接入指引 |
+| `lpt setup [--dry-run] [--proxy ...]` | Windows 补齐 Scoop、代理与基础 CLI，导出通用 Skills 并输出接入路径 |
 | `lpt trash <path...>` | 跨平台安全移入系统回收站（Windows / Linux / WSL） |
-| `lpt worktree locate \| create \| verify \| remove` | 跨平台 Git worktree 定位、创建、归属校验与安全清理 |
-| `lpt hook safe-deletion [--agy]` | PreToolUse 安全删除守卫（从 stdin 读取 JSON 并拦截高危删除命令） |
-| `lpt tavily search \| extract` | 网页检索与正文抓取（统一走主配置代理与多 Key 轮询） |
-| `lpt mem search \| read \| sessions \| export` | 跨 Agent（Pi / Codex / Claude / Antigravity / DSH）历史检索与旧会话上下文导出 |
+| `lpt worktree locate \| create \| verify \| remove` | 跨平台 Git worktree 定位、创建、归属校验与清理 |
+| `lpt hook safe-deletion` | 命令执行前安全删除守卫（从 stdin 读取 JSON 并拦截高危删除） |
+| `lpt tavily search \| extract` | 网页检索与正文抓取（走主配置代理与多 Key 轮询） |
+| `lpt mem search \| read \| sessions \| export` | 跨 Agent 历史检索与旧会话上下文导出 |
 | `lpt daemon status \| stop \| run` | 查看或控制按需懒启动的本地后台守护进程 |
 | `lpt config path \| show` | 查看当前命中的 `lpt.toml` 路径与脱敏配置 |
-
----
 
 ## Skills
 
@@ -89,11 +102,11 @@ lpt setup
 
 ---
 
-## 验证
+## 开发验证
 
 - `python3 scripts/validate.py`：检查技能元数据、本地链接、清单与发布工作流。
-- `go test ./...`：运行 `lpt` 配置、回收站、worktree、安全删除守卫、安装器、Tavily、历史检索与守护进程单测。
-- `python3 -B -m unittest discover -s skills/skill-authoring/tests`：运行技能校验、打包与评测测试。
+- `go test ./...`：运行 `lpt` 单元测试。
+- `python3 -B -m unittest discover -s skills/skill-authoring/tests`：运行技能校验与评测测试。
 
 ## License
 

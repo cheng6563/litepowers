@@ -723,12 +723,12 @@ func runConfig(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 	if hasHelpFlag(args) {
 		fmt.Fprint(stdout, `用法:
-  lpt setup [--dry-run] [--json] [--no-assets] [--skills-dir <dir>] [--proxy <url|direct>] [--packages <pkg1,pkg2>] [--force] [--run-as-admin]
+  lpt setup [--dry-run] [--json] [--no-assets] [--skills-dir <dir>] [--prompt-local-dir <dir>] [--proxy <url|direct>] [--packages <pkg1,pkg2>] [--force] [--run-as-admin]
 
 说明:
   1. Windows 下通过代理补齐 Scoop 与常用 CLI 工具（默认：ripgrep、fd、jq、python），并将同款代理持久化写入 scoop config proxy。
   2. 将 5 个通用技能部署到 ~/.agents/skills（若检测到已由嵌套技能包托管则自动跳过）。
-  3. 输出主提示词绝对路径与安全删除守卫 Hook 接入指引，供人类或任意 Agent（如 Kiro/Claude/Codex/Pi/Antigravity）按指引完成配置。
+  3. 定位主提示词并按需合并本机追加片段目录（默认 ~/.config/lpt/prompts 下的 local.md 与 <工具名>.md），输出路径与安全删除守卫 Hook 指引。
   代理优先顺序：--proxy > lpt.toml [network].proxy > HTTP_PROXY/HTTPS_PROXY。
 `)
 		return 0
@@ -739,13 +739,14 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "以 JSON 格式输出结果")
 	noAssets := fs.Bool("no-assets", false, "跳过 ~/.agents/skills 导出与接入指引，仅处理 Windows CLI 工具与代理")
 	skillsDir := fs.String("skills-dir", "", "覆盖公共技能导出目录（默认 ~/.agents/skills）")
+	promptLocalDir := fs.String("prompt-local-dir", "", "覆盖本机追加提示词目录（默认 ~/.config/lpt/prompts）")
 	force := fs.Bool("force", false, "即使本机已检测到命令也通过 Scoop 强制安装")
 	runAsAdmin := fs.Bool("run-as-admin", false, "强制为 Scoop 安装脚本附加 -RunAsAdmin")
 	proxy := fs.String("proxy", "", "临时覆盖代理地址（示例：http://127.0.0.1:30808 或 direct）")
 	var packages stringSliceFlag
 	fs.Var(&packages, "packages", "指定要安装的 Scoop 包名，支持逗号分隔或重复传入（默认 ripgrep,fd,jq,python）")
 
-	valueFlags := map[string]bool{"proxy": true, "packages": true, "skills-dir": true}
+	valueFlags := map[string]bool{"proxy": true, "packages": true, "skills-dir": true, "prompt-local-dir": true}
 	if err := fs.Parse(reorderFlags(args, valueFlags)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -763,13 +764,14 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 	}
 
 	res, err := setup.Run(context.Background(), cfg, setup.Options{
-		DryRun:     *dryRun,
-		Force:      *force,
-		RunAsAdmin: *runAsAdmin,
-		SkipAssets: *noAssets,
-		SkillsDir:  *skillsDir,
-		Proxy:      *proxy,
-		Packages:   packages,
+		DryRun:         *dryRun,
+		Force:          *force,
+		RunAsAdmin:     *runAsAdmin,
+		SkipAssets:     *noAssets,
+		SkillsDir:      *skillsDir,
+		PromptLocalDir: *promptLocalDir,
+		Proxy:          *proxy,
+		Packages:       packages,
 	}, logger)
 	if *asJSON {
 		out := struct {
@@ -816,6 +818,12 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 	}
 	if res.PromptPath != "" {
 		fmt.Fprintf(stdout, "主提示词：%s (%s)\n", res.PromptPath, res.PromptSource)
+	}
+	if res.PromptLocalDir != "" {
+		fmt.Fprintf(stdout, "本机追加提示词目录：%s\n", res.PromptLocalDir)
+	}
+	for _, pf := range res.PromptProfiles {
+		fmt.Fprintf(stdout, "  - 提示词档位 %-12s (%s): %s\n", pf.Name, pf.Status, pf.OutputPath)
 	}
 	for _, note := range res.Notes {
 		fmt.Fprintf(stdout, "提示：%s\n", note)

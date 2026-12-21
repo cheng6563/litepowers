@@ -121,3 +121,38 @@ func TestEnvConfigErrorsAndOverrides(t *testing.T) {
 		t.Fatalf("TAVILY_API_KEY 应覆盖配置中的 keys：%+v", cfg.Tavily.Keys)
 	}
 }
+
+func TestPromptLocalDirConfigAndEnvOverride(t *testing.T) {
+	tmp := t.TempDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("获取主目录失败：%v", err)
+	}
+
+	cfgPath := filepath.Join(tmp, FileName)
+	body := "[prompt]\nlocal_dir = \"~/custom-lpt-prompts\"\n"
+	if err := os.WriteFile(cfgPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LPT_CONFIG", "")
+	t.Setenv("LPT_PROMPT_LOCAL_DIR", "")
+
+	cfg, err := LoadFrom(cfgPath, "", tmp)
+	if err != nil {
+		t.Fatalf("加载配置失败：%v", err)
+	}
+	wantFromFile := normalizeSlash(filepath.Join(home, "custom-lpt-prompts"))
+	if cfg.Prompt.LocalDir != wantFromFile {
+		t.Fatalf("期望展开 ~ 为 %q，实际=%q", wantFromFile, cfg.Prompt.LocalDir)
+	}
+
+	t.Setenv("LPT_PROMPT_LOCAL_DIR", "~/env-lpt-prompts")
+	cfg2, err := LoadFrom(cfgPath, "", tmp)
+	if err != nil {
+		t.Fatalf("加载环境变量覆盖配置失败：%v", err)
+	}
+	wantFromEnv := normalizeSlash(filepath.Join(home, "env-lpt-prompts"))
+	if cfg2.Prompt.LocalDir != wantFromEnv {
+		t.Fatalf("期望 LPT_PROMPT_LOCAL_DIR 覆盖为 %q，实际=%q", wantFromEnv, cfg2.Prompt.LocalDir)
+	}
+}

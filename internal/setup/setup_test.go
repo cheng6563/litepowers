@@ -550,3 +550,186 @@ func TestBootstrapScoopWithAdminAndProxyThenInstall(t *testing.T) {
 		t.Fatalf("第 3 条命令应安装 ripgrep，实际=%q", cmds[2])
 	}
 }
+
+func TestLocalPromptOverlaysMergeCommonAndProfilesIdempotently(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	localDir := filepath.Join(t.TempDir(), "local-prompts")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"local.md":   "# 本机通用追加\r\n- 共用规则\r\n",
+		"toolA.md":   "# ToolA\r\n- 轻量档用 model-a-low\r\n",
+		"toolB.md":   "# ToolB\n- 轻量档用 model-b-low",
+		"README.md":  "should be ignored",
+		".hidden.md": "should be ignored",
+		"empty.md":   "   \n\t  ",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(localDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deps := envDeps{
+		goos:    "linux",
+		homeDir: func() (string, error) { return home, nil },
+		exePath: func() (string, error) { return "/usr/local/bin/lpt", nil },
+		getwd:   func() (string, error) { return home, nil },
+	}
+	cfg := &config.Config{
+		Mem:    config.MemConfig{CacheDir: cacheDir},
+		Prompt: config.PromptConfig{LocalDir: localDir},
+	}
+
+	// 1. DryRun 仅规划不落盘。
+	dryRes, err := runWithDeps(context.Background(), cfg, Options{DryRun: true}, nil, deps)
+	if err != nil {
+		t.Fatalf("dry-run 失败: %v", err)
+	}
+	if dryRes.PromptSource != "planned" || filepath.Base(dryRes.PromptPath) != "AGENTS.md" {
+		t.Fatalf("存在 local.md 时基线应规划为 AGENTS.md，实际 source=%q path=%q", dryRes.PromptSource, dryRes.PromptPath)
+	}
+	if len(dryRes.PromptProfiles) != 2 || dryRes.PromptProfiles[0].Name != "toolA" || dryRes.PromptProfiles[1].Name != "toolB" {
+		t.Fatalf("期望识别 toolA 与 toolB 两个档位，实际=%+v", dryRes.PromptProfiles)
+	}
+	if dryRes.PromptProfiles[0].Status != "planned" || dryRes.PromptProfiles[1].Status != "planned" {
+		t.Fatalf("dry-run 下档位状态应为 planned，实际=%+v", dryRes.PromptProfiles)
+	}
+	if _, err := os.Stat(dryRes.PromptPath); !os.IsNotExist(err) {
+		t.Fatalf("dry-run 不应写入合并后的 AGENTS.md")
+	}
+	if dryRes.ConfigTemplatePath == "" {
+		t.Fatalf("脱离仓库 + local.md + dry-run 时应返回 ConfigTemplatePath")
+	}
+
+	// 2. 实际执行合并写入。
+	res, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	if err != nil {
+		t.Fatalf("执行合并失败: %v", err)
+	}
+	if res.PromptSource != "merged" {
+		t.Fatalf("期望 PromptSource=merged，实际=%q", res.PromptSource)
+	}
+	if len(res.PromptProfiles) != 2 || res.PromptProfiles[0].Status != "written" || res.PromptProfiles[1].Status != "written" {
+		t.Fatalf("首次写入档位状态应为 written，实际=%+v", res.PromptProfiles)
+	}
+
+	baseBody, err := os.ReadFile(res.PromptPath)
+	if err != nil {
+		t.Fatalf("读取合并基线失败: %v", err)
+	}
+	if !strings.Contains(string(baseBody), "# 全局工作约定") || !strings.Contains(string(baseBody), "共用规则") || strings.Contains(string(baseBody), "model-a-low") {
+		t.Fatalf("基线合并内容不符预期: %s", string(baseBody))
+	}
+
+	toolABody, err := os.ReadFile(res.PromptProfiles[0].OutputPath)
+	if err != nil {
+		t.Fatalf("读取 toolA 合并文件失败: %v", err)
+	}
+	if !strings.Contains(string(toolABody), "# 全局工作约定") || !strings.Contains(string(toolABody), "共用规则") || !strings.Contains(string(toolABody), "model-a-low") || strings.Contains(string(toolABody), "model-b-low") {
+		t.Fatalf("toolA 合并内容不符预期: %s", string(toolABody))
+	}
+	if strings.Contains(string(baseBody), "\r") || strings.Contains(string(toolABody), "\r") {
+		t.Fatalf("合并输出应统一为 LF，不应包含 \\r")
+	}
+
+	guideJoined := strings.Join(res.Guide, "\n")
+	if !strings.Contains(guideJoined, "AGENTS.toolA.md") || strings.Contains(guideJoined, "~/.kiro/steering") {
+		t.Fatalf("接入指引应包含合并档位且不包含特化工具路径: %s", guideJoined)
+	}
+
+	// 3. 复跑幂等。
+	res2, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	if err != nil {
+		t.Fatalf("复跑失败: %v", err)
+	}
+	if res2.PromptSource != "merged" || res2.PromptProfiles[0].Status != "present" || res2.PromptProfiles[1].Status != "present" {
+		t.Fatalf("复跑期望档位状态为 present，实际 source=%q profiles=%+v", res2.PromptSource, res2.PromptProfiles)
+	}
+
+	// 4. 删除 local.md 并清空 toolA.md 后：dry-run 预告清理，正式执行清理失效缓存文件并保留有效 toolB。
+	if err := os.Remove(filepath.Join(localDir, "local.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "toolA.md"), []byte("   \r\n "), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dryClean, err := runWithDeps(context.Background(), cfg, Options{DryRun: true}, nil, deps)
+	if err != nil {
+		t.Fatalf("清理 dry-run 失败: %v", err)
+	}
+	if _, err := os.Stat(res.PromptPath); err != nil {
+		t.Fatalf("dry-run 不应删除旧 AGENTS.md: %v", err)
+	}
+	if !strings.Contains(strings.Join(dryClean.Notes, "\n"), "AGENTS.toolA.md") {
+		t.Fatalf("dry-run 应预告清理失效的 AGENTS.toolA.md，实际 notes=%v", dryClean.Notes)
+	}
+
+	cleanRes, err := runWithDeps(context.Background(), cfg, Options{}, nil, deps)
+	if err != nil {
+		t.Fatalf("清理执行失败: %v", err)
+	}
+	if _, err := os.Stat(res.PromptPath); !os.IsNotExist(err) {
+		t.Fatalf("移除 local.md 后应清理旧的合并基线 AGENTS.md")
+	}
+	if _, err := os.Stat(res.PromptProfiles[0].OutputPath); !os.IsNotExist(err) {
+		t.Fatalf("清空 toolA.md 后应清理旧的 AGENTS.toolA.md")
+	}
+	if len(cleanRes.PromptProfiles) != 1 || cleanRes.PromptProfiles[0].Name != "toolB" {
+		t.Fatalf("清理后应仅保留 toolB 档位，实际=%+v", cleanRes.PromptProfiles)
+	}
+	if _, err := os.Stat(cleanRes.PromptProfiles[0].OutputPath); err != nil {
+		t.Fatalf("有效的 AGENTS.toolB.md 不应被误删: %v", err)
+	}
+}
+
+func TestRepoWithProfileOnlyAndCLITildePromptLocalDir(t *testing.T) {
+	home := t.TempDir()
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	repoDir := t.TempDir()
+	repoPrompt := filepath.Join(repoDir, "prompts", "AGENTS.powershell.md")
+	if err := os.MkdirAll(filepath.Dir(repoPrompt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(repoPrompt, []byte("# Repo Base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "go.mod"), []byte("module example.com/test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	localDir := filepath.Join(home, "my-prompts")
+	if err := os.MkdirAll(localDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "mytool.md"), []byte("# MyTool\n- low=fast"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := envDeps{
+		goos:    "linux",
+		homeDir: func() (string, error) { return home, nil },
+		exePath: func() (string, error) { return filepath.Join(repoDir, "bin", "lpt"), nil },
+		getwd:   func() (string, error) { return home, nil },
+	}
+	cfg := &config.Config{Mem: config.MemConfig{CacheDir: cacheDir}}
+	res, err := runWithDeps(context.Background(), cfg, Options{PromptLocalDir: "~/my-prompts"}, nil, deps)
+	if err != nil {
+		t.Fatalf("运行失败: %v", err)
+	}
+	if res.PromptLocalDir != localDir {
+		t.Fatalf("CLI --prompt-local-dir 应展开 ~ 为 %q，实际=%q", localDir, res.PromptLocalDir)
+	}
+	if res.PromptSource != "repo" || res.PromptPath != repoPrompt {
+		t.Fatalf("源码仓内无 local.md 时基线应保持 repo，实际 source=%q path=%q", res.PromptSource, res.PromptPath)
+	}
+	if len(res.PromptProfiles) != 1 || res.PromptProfiles[0].Name != "mytool" || res.PromptProfiles[0].Status != "written" {
+		t.Fatalf("应生成 mytool 合并档位，实际=%+v", res.PromptProfiles)
+	}
+	merged, err := os.ReadFile(res.PromptProfiles[0].OutputPath)
+	if err != nil || !strings.Contains(string(merged), "# Repo Base") || !strings.Contains(string(merged), "low=fast") {
+		t.Fatalf("源码仓内合并档位内容不符预期: err=%v body=%q", err, string(merged))
+	}
+}

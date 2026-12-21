@@ -48,10 +48,19 @@ type Options struct {
 	RunAsAdmin bool     // 强制给 Scoop 安装脚本附加 -RunAsAdmin
 	SkipAssets bool     // 跳过技能导出与主提示词定位，仅检查/补齐 Windows CLI 工具与 Scoop 代理
 	Proxy      string   // 命令行显式指定的代理地址或 direct/none；留空则回退主配置与环境变量
-	Packages   []string // 自定义要安装的包列表；留空时使用 DefaultTools
-	SkillsDir  string   // 可选覆盖公共技能目录（默认 ~/.agents/skills）
-	RepoDir    string   // 可选显式指定 litepowers 仓库目录
-	InstallURL string   // 可选覆盖安装脚本地址（默认 DefaultScoopInstallURL）
+	Packages       []string // 自定义要安装的包列表；留空时使用 DefaultTools
+	SkillsDir      string   // 可选覆盖公共技能目录（默认 ~/.agents/skills）
+	PromptLocalDir string   // 可选覆盖本机追加提示词目录（默认 ~/.config/lpt/prompts）
+	RepoDir        string   // 可选显式指定 litepowers 仓库目录
+	InstallURL     string   // 可选覆盖安装脚本地址（默认 DefaultScoopInstallURL）
+}
+
+// PromptProfileResult 记录单个本机追加提示词档位的合并输出状态。
+type PromptProfileResult struct {
+	Name       string `json:"name"`        // 档位/工具名（取自 <name>.md 文件名）
+	SourcePath string `json:"source_path"` // 本机追加片段文件路径
+	OutputPath string `json:"output_path"` // 合并后的提示词输出路径
+	Status     string `json:"status"`      // present | planned | written
 }
 
 // ToolResult 记录单个依赖工具的探测或安装结果。
@@ -77,13 +86,15 @@ type Result struct {
 	SkillsDir          string       `json:"skills_dir,omitempty"`           // 公共技能目录（默认 ~/.agents/skills）
 	SkillsStatus       string       `json:"skills_status,omitempty"`        // present | planned | exported | managed | skipped | failed
 	Skills             []string     `json:"skills,omitempty"`               // 受管通用技能名称列表
-	PromptPath         string       `json:"prompt_path,omitempty"`          // 主提示词绝对路径（不写入 ~/.agents/AGENTS.md）
-	PromptSource       string       `json:"prompt_source,omitempty"`        // repo | exported | planned
-	HookCommand        string       `json:"hook_command,omitempty"`         // 标准 PreToolUse 安全删除守卫命令
-	HookCommandAgy     string       `json:"hook_command_agy,omitempty"`     // Antigravity 安全删除守卫命令
-	ConfigTemplatePath string       `json:"config_template_path,omitempty"` // lpt.toml.example 路径
-	Guide              []string     `json:"guide,omitempty"`                // 面向人类与任意 Agent 的手动接入指引
-	Notes              []string     `json:"notes,omitempty"`
+	PromptPath         string                `json:"prompt_path,omitempty"`          // 基线主提示词绝对路径（不写入 ~/.agents/AGENTS.md）
+	PromptSource       string                `json:"prompt_source,omitempty"`        // repo | exported | merged | planned
+	PromptLocalDir     string                `json:"prompt_local_dir,omitempty"`     // 本机追加提示词目录（放 local.md 或 <name>.md）
+	PromptProfiles     []PromptProfileResult `json:"prompt_profiles,omitempty"`      // 按本机 <name>.md 合并输出的档位提示词列表
+	HookCommand        string                `json:"hook_command,omitempty"`         // 标准 PreToolUse 安全删除守卫命令
+	HookCommandAgy     string                `json:"hook_command_agy,omitempty"`     // Antigravity 安全删除守卫命令
+	ConfigTemplatePath string                `json:"config_template_path,omitempty"` // lpt.toml.example 路径
+	Guide              []string              `json:"guide,omitempty"`                // 面向人类与任意 Agent 的手动接入指引
+	Notes              []string              `json:"notes,omitempty"`
 }
 
 // envDeps 封装外部系统调用，便于单元测试隔离。
@@ -227,13 +238,17 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 			res.SkillsStatus = "skipped"
 		}
 
-		promptPath, promptSource, cfgTpl, pErr := resolvePromptLocation(opts.RepoDir, cacheDir, opts.DryRun, deps.assets, exePath, cwd, logger)
+		promptLocalDir := resolvePromptLocalDir(opts.PromptLocalDir, cfg, home, deps.getenv)
+		promptOut, pErr := resolvePrompts(opts.RepoDir, cacheDir, promptLocalDir, opts.DryRun, deps.assets, exePath, cwd, logger)
 		if pErr != nil {
 			return res, pErr
 		}
-		res.PromptPath = promptPath
-		res.PromptSource = promptSource
-		res.ConfigTemplatePath = cfgTpl
+		res.PromptPath = promptOut.PromptPath
+		res.PromptSource = promptOut.PromptSource
+		res.PromptLocalDir = promptOut.PromptLocalDir
+		res.PromptProfiles = promptOut.PromptProfiles
+		res.ConfigTemplatePath = promptOut.ConfigTemplatePath
+		res.Notes = append(res.Notes, promptOut.Notes...)
 	}
 
 	if deps.goos != "windows" {

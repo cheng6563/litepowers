@@ -33,3 +33,8 @@ first_scan_wait_sec = 25
 idle_timeout_sec = 600
 # 可选：自定义本地 IPC 地址（Windows 为 Named Pipe 名，Linux 为 Unix Socket 路径）。
 socket = ""
+
+[prompt]
+# 本机追加提示词目录（不进 git，留空默认 ~/.config/lpt/prompts）。
+# 放 local.md 会追加到基线 AGENTS.md；放 <工具名>.md（如按当前工具拆分）会经 lpt setup 合并输出 AGENTS.<工具名>.md。
+local_dir = ""

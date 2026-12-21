@@ -50,6 +50,11 @@ type DaemonConfig struct {
 	Socket         string `toml:"socket" json:"socket,omitempty"`           // 自定义 Named Pipe 或 Unix Socket 地址
 }
 
+// PromptConfig 定义本机主提示词追加片段目录。
+type PromptConfig struct {
+	LocalDir string `toml:"local_dir" json:"local_dir"` // 本机追加提示词目录（默认 ~/.config/lpt/prompts）
+}
+
 // Config 表示完整的 lpt 运行时配置。
 type Config struct {
 	Path    string        `toml:"-" json:"config_path"`   // 实际命中的主配置文件路径；为空表示未加载实体文件
@@ -58,6 +63,7 @@ type Config struct {
 	Tavily  TavilyConfig  `toml:"tavily" json:"tavily"`   // Tavily 检索配置
 	Mem     MemConfig     `toml:"mem" json:"mem"`         // 跨 Agent 历史索引配置
 	Daemon  DaemonConfig  `toml:"daemon" json:"daemon"`   // 守护进程配置
+	Prompt  PromptConfig  `toml:"prompt" json:"prompt"`   // 本机提示词追加配置
 }
 
 // DefaultRoots 返回当前用户主目录下 5 个 Agent 的默认历史扫描路径，并遵循各客户端常用环境变量覆盖。
@@ -235,6 +241,9 @@ func applyEnvOverrides(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("LPT_DAEMON_SOCKET")); v != "" {
 		cfg.Daemon.Socket = v
 	}
+	if v := strings.TrimSpace(os.Getenv("LPT_PROMPT_LOCAL_DIR")); v != "" {
+		cfg.Prompt.LocalDir = v
+	}
 }
 
 func finalize(cfg *Config) error {
@@ -283,6 +292,11 @@ func finalize(cfg *Config) error {
 	}
 	cfg.Mem.CacheDir = normalizeSlash(cleanPath(expandHome(cfg.Mem.CacheDir, home)))
 
+	if strings.TrimSpace(cfg.Prompt.LocalDir) == "" {
+		cfg.Prompt.LocalDir = defaultPromptLocalDir(home)
+	}
+	cfg.Prompt.LocalDir = normalizeSlash(cleanPath(expandHome(cfg.Prompt.LocalDir, home)))
+
 	for _, root := range cfg.Mem.Roots {
 		if isWithin(root.Dir, cfg.Mem.CacheDir) {
 			return fmt.Errorf("索引缓存目录不能放在历史来源目录内：%s", root.Dir)
@@ -308,6 +322,13 @@ func defaultCacheDir(home string) (string, error) {
 		return filepath.Join(xdg, "lpt"), nil
 	}
 	return filepath.Join(home, ".cache", "lpt"), nil
+}
+
+func defaultPromptLocalDir(home string) string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "lpt", "prompts")
+	}
+	return filepath.Join(home, ".config", "lpt", "prompts")
 }
 
 func splitKeys(raw string) []string {
