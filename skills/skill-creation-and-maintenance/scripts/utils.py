@@ -1,5 +1,5 @@
 # Adapted for litepowers from Anthropic's skill-creator (Apache-2.0).
-"""Shared utilities for skill-authoring scripts."""
+"""Shared utilities for skill-creation-and-maintenance scripts."""
 
 from pathlib import Path
 

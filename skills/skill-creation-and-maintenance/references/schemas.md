@@ -1,6 +1,6 @@
 # JSON Schemas
 
-This document defines the JSON schemas used by skill-authoring.
+This document defines the JSON schemas used by skill-creation-and-maintenance.
 
 ---
 

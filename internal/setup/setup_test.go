@@ -80,10 +80,10 @@ func TestRunNonWindowsExportsSkillsAndReturnsGuide(t *testing.T) {
 		t.Fatalf("期望导出 5 个技能，实际 status=%q skills=%v", res.SkillsStatus, res.Skills)
 	}
 	// 确认导出目录包含 SKILL.md、包含 scripts/__init__.py，且未导出 __pycache__ 或 tests。
-	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "skill-authoring", "scripts", "__init__.py")); err != nil {
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "skill-creation-and-maintenance", "scripts", "__init__.py")); err != nil {
 		t.Fatalf("缺少 scripts/__init__.py: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "skill-authoring", "tests")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, ".agents", "skills", "skill-creation-and-maintenance", "tests")); !os.IsNotExist(err) {
 		t.Fatalf("不应导出 tests 目录")
 	}
 	// 确认不会写入 ~/.agents/AGENTS.md，而是导出到 lpt 专用缓存目录。
@@ -123,7 +123,7 @@ func TestRunNonWindowsExportsSkillsAndReturnsGuide(t *testing.T) {
 func TestManagedNestedSkillsSkipsWritingAndRepoPromptUsedDirectly(t *testing.T) {
 	home := t.TempDir()
 	skillsDir := filepath.Join(home, ".agents", "skills")
-	// 回归 M3：即使嵌套包只含部分旧技能（模拟新版新增技能场景），也应判定 managed 绝不污染顶层。
+	// 回归 M3：即使嵌套包只有改名前的 delegation，也应判定 managed，避免重复导出。
 	p := filepath.Join(skillsDir, "litepowers", "skills", "delegation", "SKILL.md")
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestManagedNestedSkillsSkipsWritingAndRepoPromptUsedDirectly(t *testing.T) 
 	if res.SkillsStatus != "managed" {
 		t.Fatalf("期望 skills_status=managed，实际=%q", res.SkillsStatus)
 	}
-	if _, err := os.Stat(filepath.Join(skillsDir, "delegation")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(skillsDir, "subagent-delegation-and-review")); !os.IsNotExist(err) {
 		t.Fatalf("托管嵌套包模式下不应往顶层写入重复技能目录")
 	}
 	if res.PromptSource != "repo" || res.PromptPath != repoPrompt {
@@ -202,7 +202,7 @@ func TestIsLinkedSkillDirOnlyChecksLeafDirectory(t *testing.T) {
 	// 回归 M1：祖先目录为软链时，其下普通技能子目录应可被更新；仅当技能目录自身是软链时才跳过。
 	base := t.TempDir()
 	realParent := filepath.Join(base, "real-parent")
-	realSkill := filepath.Join(realParent, "delegation")
+	realSkill := filepath.Join(realParent, "subagent-delegation-and-review")
 	if err := os.MkdirAll(realSkill, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestIsLinkedSkillDirOnlyChecksLeafDirectory(t *testing.T) {
 	if err := os.Symlink(realParent, linkParent); err != nil {
 		t.Skipf("当前环境无符号链接权限，跳过 M1 实链测试: %v", err)
 	}
-	if isLinkedSkillDir(filepath.Join(linkParent, "delegation")) {
+	if isLinkedSkillDir(filepath.Join(linkParent, "subagent-delegation-and-review")) {
 		t.Fatalf("祖先目录是软链时，普通子目录不应被误判为外部链接")
 	}
 

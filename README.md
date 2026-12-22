@@ -71,19 +71,20 @@ lpt setup --proxy http://127.0.0.1:30808
 确认以下项目均已就绪并向用户汇报结果：
 - `scoop --version`、`lpt --help`、`git --version`、`python3 --version`、`rg --version`、`fd --version`、`jq --version` 可正常执行。
 - 当前 Agent 的全局主提示词已正确链接/导入且无重复加载。
-- 5 个通用 Skills 已位于当前 Agent 可发现的全局技能路径。
+- 当前 Agent 能发现 [Skills 清单](#skills) 中的 5 个技能。已有旧版安装时，按下方更新流程迁移改名技能。
 
 ## 更新
 
-收到类似「帮我更新这个 litepowers」的指令时，按以下顺序就地升级，**不要重复询问模型绑定或重建已有软链**：
+收到类似「帮我更新这个 litepowers」的指令时，按以下顺序就地升级，**沿用模型绑定和仍有效的软链**：
 
 1. **停止后台进程**：先执行 `lpt daemon stop`，避免 Windows 下覆盖 `lpt.exe` 时文件被占用。
 2. **更新 `lpt.exe`**（按原安装方式三选一，经 `http://127.0.0.1:30808` 代理）：
    - Release 二进制：从 [Releases](https://github.com/cheng6563/litepowers/releases) 下载最新 `windows/amd64` 二进制覆盖原 `lpt.exe`；
    - Go 安装：`go install github.com/cheng6563/litepowers/cmd/lpt@latest`；
    - 源码仓：在仓库根目录 `git pull`，再执行 `go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`。
-3. **刷新资产**：执行 `lpt setup`，自动更新 `~/.agents/skills/` 与合并后的 `AGENTS*.md`，原有 `~/.config/lpt/prompts/` 本机追加内容和 Agent 软链保持不变（仅在输出提示路径变更时核对软链）。
-4. **确认版本**：执行 `lpt version` 确认升级生效并向用户汇报。
+3. **刷新资产**：执行 `lpt setup`，更新 `~/.agents/skills/` 与合并后的 `AGENTS*.md`，保留 `~/.config/lpt/prompts/` 本机追加内容。若提示嵌套技能包已托管，按原托管方式更新该包。提示词路径变更时核对软链。
+4. **迁移改名技能**：`code-as-spec` → `project-docs-maintenance`、`delegation` → `subagent-delegation-and-review`、`skill-authoring` → `skill-creation-and-maintenance`。更新对应的软链和注册项，确认当前 Agent 能发现新名称后，用 `lpt trash` 清理旧版 litepowers 导出的旧名目录。遇到同名自有技能、本地改动或归属不明的目录时，保留并告知用户。
+5. **确认版本**：执行 `lpt version` 确认升级生效并向用户汇报。
 
 ---
 
@@ -107,9 +108,9 @@ lpt setup --proxy http://127.0.0.1:30808
 | Skill | 作用 |
 |---|---|
 | `systematic-debugging` | 对照业务期望、实际链路与关键样本定位根因，核实最小修复方向，再续接已授权修复 |
-| `delegation` | 防主控带偏的独立审核、页面验证与隔离委派：直传需求原话、由子代理独立加载场景规则并按产物验收 |
-| `code-as-spec` | 选择持久业务信息与项目规则的最小承载位置，维护有独立价值的业务文档 |
-| `skill-authoring` | 创建与维护技能，把复杂操作封装为脚本，写明常用调用方式，按需评测与打包 |
+| `subagent-delegation-and-review` | 防主控带偏的独立审核、页面验证与隔离委派：直传需求原话、由子代理独立加载场景规则并按产物验收 |
+| `project-docs-maintenance` | 选择持久业务信息与项目规则的最小承载位置，维护有独立价值的业务文档 |
+| `skill-creation-and-maintenance` | 创建与维护技能，把复杂操作封装为脚本，写明常用调用方式，按需评测与打包 |
 | `git-worktrees` | 定位并锚定 worktree、创建前处理上级仓库忽略规则，防改动落错仓 |
 
 ---
@@ -118,8 +119,8 @@ lpt setup --proxy http://127.0.0.1:30808
 
 - `python3 scripts/validate.py`：检查技能元数据、本地链接、清单与发布工作流。
 - `go test ./...`：运行 `lpt` 单元测试。
-- `python3 -B -m unittest discover -s skills/skill-authoring/tests`：运行技能校验与评测测试。
+- `python3 -B -m unittest discover -s skills/skill-creation-and-maintenance/tests`：运行技能校验与评测测试。
 
 ## License
 
-仓库默认采用 [MIT](LICENSE)。`skills/skill-authoring/` 沿用 [Apache License 2.0](skills/skill-authoring/LICENSE.txt)。
+仓库默认采用 [MIT](LICENSE)。`skills/skill-creation-and-maintenance/` 沿用 [Apache License 2.0](skills/skill-creation-and-maintenance/LICENSE.txt)。

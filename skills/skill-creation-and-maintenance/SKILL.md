@@ -1,5 +1,5 @@
 ---
-name: skill-authoring
+name: skill-creation-and-maintenance
 description: Use when creating or revising reusable agent skills, turning commands into tested scripts with direct usage instructions, or evaluating skill behavior and triggering.
 ---
 
@@ -15,21 +15,22 @@ description: Use when creating or revising reusable agent skills, turning comman
 
 ## 写什么
 
-- `SKILL.md` 的 YAML 保留 `name`、`description` 和适用的已有字段。名称用小写字母、数字与连字符；description 简述能力与触发条件，必要时区分相近任务。
+- `SKILL.md` 的 YAML 保留 `name`、`description` 和适用的已有字段。名称用小写字母、数字与连字符。
+- **仅凭技能名就能判断主要用途，并与相近技能区分。** 优先用简短自然的词语点明任务对象和操作。`description` 补充触发场景、适用范围和容易混淆的边界。
 - 正文说明关键决策和非显然约束。每种常用操作给出可直接执行的短命令，注明运行目录、必要依赖、参数含义、必填项、输出位置和失败后的处理。区分脚本省略参数时的默认值与调用者须代填的值。平台专属语法分别标明。
 - 常规调用按正文直接执行。低频选项可查 `--help` 或按需读取 `references/`；环境变化、说明缺失或执行异常时再核查版本与实现。模板、图片等交付资源放 `assets/`。
-- 保持已有名称、用户选择和任务范围；从实际失败提炼通用原因，避免为单次案例累加规则。
+- 默认保留已有名称，遵循用户选择和任务范围。从实际失败提炼通用原因，避免为单次案例累加规则。
 
 ## 怎么改
 
 1. 阅读现有技能及与本次修改有关的资源，明确希望改善的行为。
 2. 完成最小必要修改，核对引用并执行结构校验。新增或修改脚本时实际运行验证。
-3. 用代表性请求试用常规路径，检查仅凭请求与正文能否选对操作、直接执行并读懂结果。将仍需临时编程或反复探查的固定步骤补入脚本或调用说明。
+3. 新建或重命名时，隐藏描述，用代表性请求检查能否仅凭名称从相近技能中选对目标。再按正文试用常规路径，检查能否选对操作、直接执行并读懂结果。将仍需临时编程或反复探查的固定步骤补入脚本或调用说明。
 4. 说明实际结果和验证范围。用户要求安装包时再打包。
 
 ## 校验与打包
 
-从 `skill-authoring` 目录运行，依赖 Python 3 和 PyYAML。传入含 `SKILL.md` 的目标目录，路径相对当前目录或用绝对路径。
+从 `skill-creation-and-maintenance` 目录运行，依赖 Python 3 和 PyYAML。传入含 `SKILL.md` 的目标目录，路径相对当前目录或用绝对路径。
 
 ```text
 python3 scripts/quick_validate.py '<目标技能目录>'

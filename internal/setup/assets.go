@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -172,7 +173,8 @@ func hasManagedNestedSkills(skillsDir string, names []string) bool {
 	if info, err := os.Stat(filepath.Join(nestedPack, ".claude-plugin", "plugin.json")); err == nil && !info.IsDir() {
 		return true
 	}
-	for _, name := range names {
+	// 旧版嵌套包可能只保留了改名前的技能，仍由外部管理。
+	for _, name := range slices.Concat(names, []string{"code-as-spec", "delegation", "skill-authoring"}) {
 		if info, err := os.Stat(filepath.Join(nestedRoot, name, "SKILL.md")); err == nil && !info.IsDir() {
 			return true
 		}

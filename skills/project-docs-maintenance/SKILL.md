@@ -1,5 +1,5 @@
 ---
-name: code-as-spec
+name: project-docs-maintenance
 description: "Use when adding, updating, or removing docs, after code changes that may invalidate existing docs, when existing docs conflict with code, or when placing durable project rules. Skip wording-only edits."
 ---
 
