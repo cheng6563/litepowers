@@ -29,7 +29,7 @@ description: "Use when adding, updating, or removing docs, after code changes th
 
 优先用已有位置；项目无文档体系时由代码和注释承载，不新建持久文档目录或模板。
 
-- Agent 高频遵守的稳定约定：`AGENTS.md`（仅记代码无法反推的反直觉坑点与关键入口，不写目录概览或追加式流水账）。
+- Agent 高频遵守的稳定约定：`AGENTS.md`，保留影响决策或执行成本的关键入口、反直觉约束和反复出错的操作经验。
 - 代码无法表达的跨模块决策或外部约束：已有 spec / 项目文档。
 - 可机械判断的约束：test、lint、type 或 CI。
 - 须在特定时机自动执行或反馈的动作：hook。

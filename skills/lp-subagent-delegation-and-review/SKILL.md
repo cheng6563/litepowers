@@ -1,6 +1,6 @@
 ---
 name: lp-subagent-delegation-and-review
-description: "Use for independent review, document/prompt review, page validation, explicit delegation, or tasks needing isolated context; not single commands, quick local lookups, or tasks forbidding delegation."
+description: "Use for independent review, document/prompt review, page validation, explicit delegation, isolated context, or lengthy or verbose routine tasks. Skip quick local checks and tasks forbidding delegation."
 ---
 
 # 任务委派与独立审核
@@ -9,9 +9,9 @@ description: "Use for independent review, document/prompt review, page validatio
 
 ## 委派边界
 
-适用于独立审核、页面验证、上下文隔离，以及独立并行或目标明确的批量核对；已有结果直接复用。本线程一两次读取、检索或命令即可核实的常规事项，以及普通修改、单模块理解、测试与构建，默认主线程直接完成，不派生子代理。模式限定主线程时遵从限制。
+适用于独立审核、页面验证、上下文隔离、可独立并行的任务和目标明确的批量核对。普通修改、单模块理解和简短低输出的检查由主线程完成。多步、耗时或输出量大的常规任务（含测试与构建）优先委派轻量子代理。模式限定主线程时遵从限制。
 
-启动前划分范围，主线程继续未分配工作；仅在明确安排独立写入且具备工作区隔离时委派实现，同工作区保持单写入者。
+启动前划分范围，已有结果直接复用。委派后主线程仅推进独立且必要的工作，否则直接等待回报。仅在明确安排独立写入且具备工作区隔离时委派实现，同工作区保持单写入者。
 
 ## 交接（防主控带偏）
 

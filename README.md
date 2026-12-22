@@ -25,7 +25,12 @@ Agent 轻量底座：单二进制工具箱 `lpt`（工具本身支持跨平台�
 
 - **GitHub Release（推荐，零编译依赖）**：从 [Releases](https://github.com/cheng6563/litepowers/releases) 下载 `windows/amd64` 二进制，命名为 `lpt.exe`。
 - **Go 安装**：`go install github.com/cheng6563/litepowers/cmd/lpt@latest`
-- **源码构建**（已在仓库目录内）：`go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`
+- **源码构建**（在仓库根目录执行）：
+
+  ```powershell
+  $version = (Get-Content -Raw .claude-plugin/plugin.json | ConvertFrom-Json).version
+  go build -ldflags="-s -w -X main.Version=v$version" -o bin/lpt.exe ./cmd/lpt
+  ```
 
 ### 2. 配置代理与密钥
 
@@ -34,6 +39,8 @@ Agent 轻量底座：单二进制工具箱 `lpt`（工具本身支持跨平台�
 > 若暂未创建 `lpt.toml`，也可在下一步通过 `--proxy http://127.0.0.1:30808` 或环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 传入代理。
 
 ### 3. 补齐基础工具并导出通用资产
+
+安装和更新都先预览。执行写入前，检查目标目录中与[内置技能](#skills)同名的目录。`lpt setup` 会覆盖旧文件并清理多余文件。发现自有技能、本地改动或归属不明时，先保留现场并向用户确认。
 
 ```powershell
 # 先预览计划（不写入、不安装）
@@ -61,7 +68,7 @@ lpt setup --proxy http://127.0.0.1:30808
    - 若第 1 步生成了当前工具专属的合并产物（`AGENTS.<当前工具名>.md`），使用该路径；否则使用 `lpt setup` 输出的「主提示词」基线路径。
    - 将其软链、导入或合并到**当前 Agent 读取的唯一全局指令文件**，避免多处重复加载。
 3. **通用 Skills**：
-   - 通用技能已就绪于 `~/.agents/skills/`（共 5 个）。
+   - 在 `~/.agents/skills/` 核对 5 个通用技能。若提示嵌套包已托管，按原托管方式更新该包并核对实际技能。
    - 若当前 Agent 原生扫描 `~/.agents/skills/` 则无需额外操作；否则将技能目录软链或注册到当前 Agent 的全局技能目录，避免重复复制导致版本漂移。
 4. **安全删除守卫 Hook（推荐）**：
    - 若当前 Agent 支持命令执行前（`PreToolUse` 类）钩子，将其指向 `lpt setup` 指引中输出的 `<lpt绝对路径> hook safe-deletion`（各参数见 `lpt hook safe-deletion --help`）。
@@ -81,10 +88,10 @@ lpt setup --proxy http://127.0.0.1:30808
 2. **更新 `lpt.exe`**（按原安装方式三选一，经 `http://127.0.0.1:30808` 代理）：
    - Release 二进制：从 [Releases](https://github.com/cheng6563/litepowers/releases) 下载最新 `windows/amd64` 二进制覆盖原 `lpt.exe`；
    - Go 安装：`go install github.com/cheng6563/litepowers/cmd/lpt@latest`；
-   - 源码仓：在仓库根目录 `git pull`，再执行 `go build -ldflags="-s -w" -o bin/lpt.exe ./cmd/lpt`。
-3. **刷新资产**：执行 `lpt setup`，更新 `~/.agents/skills/` 与合并后的 `AGENTS*.md`，保留 `~/.config/lpt/prompts/` 本机追加内容。若提示嵌套技能包已托管，按原托管方式更新该包。提示词路径变更时核对软链。
+   - 源码仓：在仓库根目录执行 `git pull`，再按安装第 1 步的源码构建命令重新编译。
+3. **刷新资产**：按[安装第 3 步](#3-补齐基础工具并导出通用资产)预览并检查同名目录，再执行 `lpt setup`。保留 `~/.config/lpt/prompts/` 本机追加内容。若提示嵌套包已托管，按原托管方式更新该包。提示词路径变更时核对软链。
 4. **迁移改名技能**：原有 5 个技能名统一加 `lp-` 前缀，见 [Skills 清单](#skills)。更早的旧名直接迁移到现名：`code-as-spec` → `lp-project-docs-maintenance`、`delegation` → `lp-subagent-delegation-and-review`、`skill-authoring` → `lp-skill-creation-and-maintenance`。更新对应的引用、软链和注册项，确认当前 Agent 能发现新名称后，用 `lpt trash` 清理旧版 litepowers 导出的旧名目录。遇到同名自有技能、本地改动或归属不明的目录时，保留并告知用户。
-5. **确认版本**：执行 `lpt version` 确认升级生效并向用户汇报。
+5. **确认版本**：执行 `lpt version` 确认升级生效并向用户汇报。通过 `go install` 安装时，用 `go version -m (Get-Command lpt).Source` 核对模块版本。
 
 ---
 

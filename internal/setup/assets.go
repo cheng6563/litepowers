@@ -750,7 +750,7 @@ func buildIntegrationGuide(res Result) []string {
 			for _, pf := range res.PromptProfiles {
 				items = append(items, fmt.Sprintf("%s=%s", pf.Name, filepath.ToSlash(pf.OutputPath)))
 			}
-			profileHint = "已生成按工具/档位合并产物：" + strings.Join(items, "；") + "。"
+			profileHint = "各工具合并提示词路径：" + strings.Join(items, "；") + "。"
 		}
 		if nonWin {
 			guide = append(guide, strings.TrimSpace(fmt.Sprintf(
@@ -765,10 +765,16 @@ func buildIntegrationGuide(res Result) []string {
 		}
 	}
 	if res.SkillsDir != "" && res.SkillsStatus != "skipped" {
+		hint := "若当前 Agent 不扫描该目录，请按需链接或注册。"
+		switch res.SkillsStatus {
+		case "managed":
+			hint = "嵌套包由外部托管，已跳过导出。请按原托管方式更新并核对实际可用的技能。"
+		case "planned":
+			hint = "本次仅预览。检查目标目录中的同名技能和本地改动后再执行安装。"
+		}
 		guide = append(guide, fmt.Sprintf(
-			"2. 通用技能：已就绪于 %s（%s）。若当前 Agent 不原生扫描该目录，请将其软链或注册到当前 Agent 的全局技能目录。",
-			filepath.ToSlash(res.SkillsDir),
-			strings.Join(res.Skills, ", "),
+			"2. 通用技能：目录 %s，内置清单（%s）。%s",
+			filepath.ToSlash(res.SkillsDir), strings.Join(res.Skills, ", "), hint,
 		))
 	}
 	if res.HookCommand != "" {

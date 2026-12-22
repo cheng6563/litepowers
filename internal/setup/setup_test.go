@@ -158,6 +158,9 @@ func TestManagedNestedSkillsSkipsWritingAndRepoPromptUsedDirectly(t *testing.T) 
 	if res.SkillsStatus != "managed" {
 		t.Fatalf("期望 skills_status=managed，实际=%q", res.SkillsStatus)
 	}
+	if guide := strings.Join(res.Guide, "\n"); !strings.Contains(guide, "托管") || strings.Contains(guide, "已就绪") {
+		t.Fatalf("托管包应提示核对实际技能，不能把内嵌清单当作安装结果: %s", guide)
+	}
 	if _, err := os.Stat(filepath.Join(skillsDir, "lp-subagent-delegation-and-review")); !os.IsNotExist(err) {
 		t.Fatalf("托管嵌套包模式下不应往顶层写入重复技能目录")
 	}
@@ -604,6 +607,9 @@ func TestLocalPromptOverlaysMergeCommonAndProfilesIdempotently(t *testing.T) {
 	}
 	if dryRes.PromptSource != "planned" || filepath.Base(dryRes.PromptPath) != "AGENTS.md" {
 		t.Fatalf("存在 local.md 时基线应规划为 AGENTS.md，实际 source=%q path=%q", dryRes.PromptSource, dryRes.PromptPath)
+	}
+	if guide := strings.Join(dryRes.Guide, "\n"); strings.Contains(guide, "已生成") || strings.Contains(guide, "已就绪") {
+		t.Fatalf("预览不能声称已生成提示词或技能已就绪: %s", guide)
 	}
 	if len(dryRes.PromptProfiles) != 2 || dryRes.PromptProfiles[0].Name != "toolA" || dryRes.PromptProfiles[1].Name != "toolB" {
 		t.Fatalf("期望识别 toolA 与 toolB 两个档位，实际=%+v", dryRes.PromptProfiles)
