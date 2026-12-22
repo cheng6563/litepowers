@@ -1,5 +1,5 @@
 ---
-name: skill-creation-and-maintenance
+name: lp-skill-creation-and-maintenance
 description: Use when creating or revising reusable agent skills, turning commands into tested scripts with direct usage instructions, or evaluating skill behavior and triggering.
 ---
 
@@ -30,7 +30,7 @@ description: Use when creating or revising reusable agent skills, turning comman
 
 ## 校验与打包
 
-从 `skill-creation-and-maintenance` 目录运行，依赖 Python 3 和 PyYAML。传入含 `SKILL.md` 的目标目录，路径相对当前目录或用绝对路径。
+从 `lp-skill-creation-and-maintenance` 目录运行，依赖 Python 3 和 PyYAML。传入含 `SKILL.md` 的目标目录，路径相对当前目录或用绝对路径。
 
 ```text
 python3 scripts/quick_validate.py '<目标技能目录>'

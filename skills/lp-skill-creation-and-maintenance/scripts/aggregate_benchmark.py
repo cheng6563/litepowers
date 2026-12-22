@@ -15,7 +15,7 @@ Example:
 
 The script supports two directory layouts:
 
-    Workspace layout (from skill-creation-and-maintenance iterations):
+    Workspace layout (from lp-skill-creation-and-maintenance iterations):
     <benchmark_dir>/
     └── eval-N/
         ├── with_skill/

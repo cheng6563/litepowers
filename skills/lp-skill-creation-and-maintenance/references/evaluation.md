@@ -1,6 +1,6 @@
 # Skill 评测与触发优化
 
-需要验证行为变化或比较版本时读取。评测工具使用 Python 3.10 及以上版本。从 `skill-creation-and-maintenance` 根目录执行命令，`<workspace>` 使用本次环境约定的临时目录，`<name>` 为待评技能名。
+需要验证行为变化或比较版本时读取。评测工具使用 Python 3.10 及以上版本。从 `lp-skill-creation-and-maintenance` 根目录执行命令，`<workspace>` 使用本次环境约定的临时目录，`<name>` 为待评技能名。
 
 ## 行为评测
 

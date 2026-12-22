@@ -1,5 +1,5 @@
 ---
-name: subagent-delegation-and-review
+name: lp-subagent-delegation-and-review
 description: "Use for independent review, document/prompt review, page validation, explicit delegation, or tasks needing isolated context; not single commands, quick local lookups, or tasks forbidding delegation."
 ---
 

@@ -146,6 +146,8 @@ def validate_skills(errors):
         if not isinstance(name, str) or not NAME_RE.fullmatch(name):
             fail(errors, f"{path.relative_to(ROOT)}: invalid name {name!r}")
             continue
+        if not name.startswith("lp-"):
+            fail(errors, f"{path.relative_to(ROOT)}: litepowers skill names must start with 'lp-'")
         if name != path.parent.name:
             fail(errors, f"{path.relative_to(ROOT)}: name must equal directory {path.parent.name!r}")
         if name in names:

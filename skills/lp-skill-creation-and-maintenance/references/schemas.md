@@ -1,6 +1,6 @@
 # JSON Schemas
 
-This document defines the JSON schemas used by skill-creation-and-maintenance.
+This document defines the JSON schemas used by lp-skill-creation-and-maintenance.
 
 ---
 

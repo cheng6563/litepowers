@@ -173,8 +173,13 @@ func hasManagedNestedSkills(skillsDir string, names []string) bool {
 	if info, err := os.Stat(filepath.Join(nestedPack, ".claude-plugin", "plugin.json")); err == nil && !info.IsDir() {
 		return true
 	}
-	// 旧版嵌套包可能只保留了改名前的技能，仍由外部管理。
-	for _, name := range slices.Concat(names, []string{"code-as-spec", "delegation", "skill-authoring"}) {
+	// 旧版嵌套包可能只有早期名称或尚未加 lp- 前缀的技能，仍由外部管理。
+	legacy := []string{
+		"code-as-spec", "delegation", "skill-authoring",
+		"project-docs-maintenance", "subagent-delegation-and-review", "skill-creation-and-maintenance",
+		"git-worktrees", "systematic-debugging",
+	}
+	for _, name := range slices.Concat(names, legacy) {
 		if info, err := os.Stat(filepath.Join(nestedRoot, name, "SKILL.md")); err == nil && !info.IsDir() {
 			return true
 		}

@@ -1,5 +1,5 @@
 ---
-name: systematic-debugging
+name: lp-systematic-debugging
 description: "Use to investigate unknown failures, business incident reports, or incomplete diagnoses within active tasks or on diagnosis-only requests; not known-cause fixes."
 ---
 

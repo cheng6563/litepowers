@@ -1,5 +1,5 @@
 ---
-name: git-worktrees
+name: lp-git-worktrees
 description: "Use when worktrees, isolated branches/work directories, or project-required isolation are involved; create, enter and clean up Git worktrees."
 ---
 
