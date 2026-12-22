@@ -205,6 +205,7 @@ func (sc *Scanner) StartAsync() (<-chan struct{}, bool) {
 	ch := make(chan struct{})
 	sc.running = ch
 	sc.cancelFn = cancel
+	sc.progress = ScanStatus{}
 	sc.mu.Unlock()
 
 	go func() {
@@ -280,6 +281,7 @@ func (sc *Scanner) SyncRebuild() error {
 	ch := make(chan struct{})
 	sc.running = ch
 	sc.cancelFn = cancel
+	sc.progress = ScanStatus{}
 	sc.mu.Unlock()
 
 	defer func() {

@@ -3,21 +3,31 @@
 package mem
 
 import (
+	"os"
+
 	"golang.org/x/sys/windows"
 )
 
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
+func tryLockFile(f *os.File) (bool, error) {
+	var ol windows.Overlapped
+	err := windows.LockFileEx(
+		windows.Handle(f.Fd()),
+		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
+		0,
+		1,
+		0,
+		&ol,
+	)
+	if err == nil {
+		return true, nil
 	}
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-	if err != nil {
-		return err == windows.ERROR_ACCESS_DENIED
+	if err == windows.ERROR_LOCK_VIOLATION {
+		return false, nil
 	}
-	defer windows.CloseHandle(h)
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
-		return true
-	}
-	return code == 259 // STILL_ACTIVE
+	return false, err
+}
+
+func unlockFile(f *os.File) {
+	var ol windows.Overlapped
+	_ = windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &ol)
 }

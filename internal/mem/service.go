@@ -141,7 +141,11 @@ func (s *Service) Search(opts SearchOptions) (*SearchResponse, error) {
 	resp := &SearchResponse{Matches: []SearchHit{}}
 	st := s.scanner.Status()
 	if st.Indexing {
-		resp.Note = fmt.Sprintf("索引仍在更新（%d/%d），结果可能不完整。", st.Processed, st.Total)
+		if st.Total > 0 {
+			resp.Note = fmt.Sprintf("索引仍在更新（%d/%d），结果可能不完整。", st.Processed, st.Total)
+		} else {
+			resp.Note = "索引仍在更新（正在扫描来源目录），结果可能不完整。"
+		}
 	} else if st.Errors > 0 {
 		resp.Note = "部分来源待重试，结果可能不完整。"
 	}

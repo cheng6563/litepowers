@@ -1,10 +1,12 @@
 package mem
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cheng6563/litepowers/internal/config"
 	"github.com/cheng6563/litepowers/internal/logx"
@@ -158,4 +160,36 @@ func TestCodexLegacyNilMessageSkipped(t *testing.T) {
 	if len(docs) != 1 || !strings.Contains(docs[0].Body, "有效回答") {
 		t.Fatalf("期望仅生成 1 条有效回答文档，实际：%+v", docs)
 	}
+}
+
+func TestAcquireFileLockMutualExclusionAndStaleFile(t *testing.T) {
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟旧版本异常退出遗留的陈旧锁文件，新锁应直接接管而不阻塞。
+	stalePath := filepath.Join(cacheDir, "daemon.lock")
+	if err := os.WriteFile(stalePath, []byte(`{"pid":41436,"token":"stale","createdAt":"2026-12-17T09:31:58Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	release1, err := AcquireFileLock(cacheDir, "daemon", 200*time.Millisecond)
+	if err != nil {
+		t.Fatalf("存在无人持有的遗留锁文件时应直接获取成功：%v", err)
+	}
+
+	if _, err := AcquireFileLock(cacheDir, "daemon", 80*time.Millisecond); !errors.Is(err, ErrLockBusy) {
+		release1()
+		t.Fatalf("持锁期间再次获取应返回 ErrLockBusy，实际：%v", err)
+	}
+
+	// 重复释放应保持幂等。
+	release1()
+	release1()
+
+	release2, err := AcquireFileLock(cacheDir, "daemon", 200*time.Millisecond)
+	if err != nil {
+		t.Fatalf("释放后再次获取锁失败：%v", err)
+	}
+	release2()
 }
