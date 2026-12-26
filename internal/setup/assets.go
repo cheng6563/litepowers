@@ -197,6 +197,10 @@ func isLinkedSkillDir(dir string) bool {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return true
 	}
+	// Windows 上 Go 对目录联接（Junction）不会置 ModeSymlink，但 os.Readlink 可准确识别并返回目标。
+	if _, rErr := os.Readlink(cleanDir); rErr == nil {
+		return true
+	}
 	parent := filepath.Dir(cleanDir)
 	evalParent, err1 := filepath.EvalSymlinks(parent)
 	evalDir, err2 := filepath.EvalSymlinks(cleanDir)
@@ -772,9 +776,13 @@ func buildIntegrationGuide(res Result) []string {
 		case "planned":
 			hint = "本次仅预览。检查目标目录中的同名技能和本地改动后再执行安装。"
 		}
+		extraPart := ""
+		if len(res.ExtraSkills) > 0 {
+			extraPart = fmt.Sprintf("；扩展技能（%s）", strings.Join(res.ExtraSkills, ", "))
+		}
 		guide = append(guide, fmt.Sprintf(
-			"2. 通用技能：目录 %s，内置清单（%s）。%s",
-			filepath.ToSlash(res.SkillsDir), strings.Join(res.Skills, ", "), hint,
+			"2. 通用技能：目录 %s，内置清单（%s）%s。%s",
+			filepath.ToSlash(res.SkillsDir), strings.Join(res.Skills, ", "), extraPart, hint,
 		))
 	}
 	if res.HookCommand != "" {

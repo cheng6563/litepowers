@@ -32,9 +32,13 @@ Agent 轻量底座：单二进制工具箱 `lpt`（工具本身支持跨平台�
   go build -ldflags="-s -w -X main.Version=v$version" -o bin/lpt.exe ./cmd/lpt
   ```
 
-### 2. 配置代理与密钥
+### 2. 配置代理与联网搜索密钥
 
-复制 [lpt.toml.example](lpt.toml.example) 为 `lpt.toml`（放到仓库根目录或 `lpt` 同目录，也可用 `LPT_CONFIG` / `--config` 指定），将 `[network].proxy` 设为 `http://127.0.0.1:30808`，并按需填写 `[tavily].keys`。
+复制 [lpt.toml.example](lpt.toml.example) 为 `lpt.toml`（放到仓库根目录或 `lpt` 同目录，也可用 `LPT_CONFIG` / `--config` 指定），将 `[network].proxy` 设为 `http://127.0.0.1:30808`。
+
+**检查当前平台联网搜索能力**：
+- 先检查当前 Agent 平台是否自带可用的原生联网搜索工具；如果已具备原生搜索，则无需额外配置搜索工具。
+- 如果当前平台**没有**原生联网搜索能力，`lpt` 已内置支持多 Key 随机轮询与故障切换的 `lpt tavily` 工具（走统一代理，无需额外安装外部搜索 MCP）：引导用户前往 [Tavily](https://app.tavily.com/) 申请 API Key（支持填写多个免费 Key 自动轮询），填入 `lpt.toml` 的 `[tavily].keys` 中。
 
 > 若暂未创建 `lpt.toml`，也可在下一步通过 `--proxy http://127.0.0.1:30808` 或环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 传入代理。
 
@@ -52,7 +56,7 @@ lpt setup --proxy http://127.0.0.1:30808
 
 `lpt setup` 会自动完成（如需程序化读取结果可加 `--json`）：
 - **基础 CLI 工具**：若缺少 `scoop` 会自动经代理安装并持久化写入 `scoop config proxy`，再补齐缺失的 `rg`（`ripgrep`）、`fd`、`jq`、`python3`（含 `pip3`）。
-- **导出通用技能**：将 5 个内置 Skills 导出到 `~/.agents/skills/`（若检测到已由嵌套技能包托管则自动跳过）。
+- **导出通用技能与引入扩展技能**：将 5 个内置 Skills 导出到 `~/.agents/skills/`（若检测到已由嵌套技能包托管则自动跳过）；同时自动递归扫描仓库根目录的 `extra-skills/`（已加入 `.gitignore`，可放个人或其他技能仓库）及 `lpt.toml` 中 `[skills].extra_dirs` 指定的目录，把含 `SKILL.md` 的目录以链接方式引入 `~/.agents/skills/`。
 - **输出本机路径与合并提示词**：定位基线主提示词；若本机追加目录（默认 `~/.config/lpt/prompts`，可在 `lpt.toml` 的 `[prompt].local_dir` 覆盖，不进 git）中存在 `local.md` 或按工具拆分的 `<工具名>.md`，会自动合并输出到缓存目录（`AGENTS.md` / `AGENTS.<工具名>.md`），并打印主提示词路径、本机追加提示词目录与安全删除守卫 Hook 命令。
 
 另外，**检查并补齐 `git`**（`lpt setup` 默认不装 `git`）：执行 `git --version`，若缺失则运行 `scoop install git` 一并安装。
@@ -78,7 +82,8 @@ lpt setup --proxy http://127.0.0.1:30808
 确认以下项目均已就绪并向用户汇报结果：
 - `scoop --version`、`lpt --help`、`git --version`、`python3 --version`、`rg --version`、`fd --version`、`jq --version` 可正常执行。
 - 当前 Agent 的全局主提示词已正确链接/导入且无重复加载。
-- 当前 Agent 能发现 [Skills 清单](#skills) 中的 5 个技能。已有旧版安装时，按下方更新流程迁移改名技能。
+- 当前 Agent 能发现 [Skills 清单](#skills) 中的 5 个技能（以及 `extra-skills/` 中引入的扩展技能）。已有旧版安装时，按下方更新流程迁移改名技能。
+- 联网搜索能力已就绪（当前平台自带原生搜索，或已配置 `[tavily].keys` 且 `lpt tavily search` 可用）。
 
 ## 更新
 

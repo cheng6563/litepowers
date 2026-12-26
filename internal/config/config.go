@@ -55,6 +55,11 @@ type PromptConfig struct {
 	LocalDir string `toml:"local_dir" json:"local_dir"` // 本机追加提示词目录（默认 ~/.config/lpt/prompts）
 }
 
+// SkillsConfig 定义扩展技能扫描目录配置。
+type SkillsConfig struct {
+	ExtraDirs []string `toml:"extra_dirs" json:"extra_dirs,omitempty"` // 额外递归扫描技能的根目录列表
+}
+
 // Config 表示完整的 lpt 运行时配置。
 type Config struct {
 	Path    string        `toml:"-" json:"config_path"`   // 实际命中的主配置文件路径；为空表示未加载实体文件
@@ -64,6 +69,7 @@ type Config struct {
 	Mem     MemConfig     `toml:"mem" json:"mem"`         // 跨 Agent 历史索引配置
 	Daemon  DaemonConfig  `toml:"daemon" json:"daemon"`   // 守护进程配置
 	Prompt  PromptConfig  `toml:"prompt" json:"prompt"`   // 本机提示词追加配置
+	Skills  SkillsConfig  `toml:"skills" json:"skills"`   // 扩展技能配置
 }
 
 // DefaultRoots 返回当前用户主目录下 5 个 Agent 的默认历史扫描路径，并遵循各客户端常用环境变量覆盖。
@@ -296,6 +302,14 @@ func finalize(cfg *Config) error {
 		cfg.Prompt.LocalDir = defaultPromptLocalDir(home)
 	}
 	cfg.Prompt.LocalDir = normalizeSlash(cleanPath(expandHome(cfg.Prompt.LocalDir, home)))
+
+	cleanedExtraDirs := make([]string, 0, len(cfg.Skills.ExtraDirs))
+	for _, d := range cfg.Skills.ExtraDirs {
+		if s := strings.TrimSpace(d); s != "" {
+			cleanedExtraDirs = append(cleanedExtraDirs, normalizeSlash(cleanPath(expandHome(s, home))))
+		}
+	}
+	cfg.Skills.ExtraDirs = cleanedExtraDirs
 
 	for _, root := range cfg.Mem.Roots {
 		if isWithin(root.Dir, cfg.Mem.CacheDir) {

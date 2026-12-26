@@ -38,3 +38,8 @@ socket = ""
 # 本机追加提示词目录（不进 git，留空默认 ~/.config/lpt/prompts）。
 # 放 local.md 会追加到基线 AGENTS.md；放 <工具名>.md（如按当前工具拆分）会经 lpt setup 合并输出 AGENTS.<工具名>.md。
 local_dir = ""
+
+[skills]
+# 可选：额外递归扫描技能的根目录列表（不进 git）。
+# 仓库根目录下的 extra-skills/ 会自动扫描，无需重复填写；独立使用 lpt.exe 时可在此追加本地技能目录。
+extra_dirs = []

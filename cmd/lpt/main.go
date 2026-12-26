@@ -816,6 +816,9 @@ func runSetup(args []string, opts globalOpts, stdout, stderr io.Writer) int {
 	if res.SkillsStatus != "" && res.SkillsStatus != "skipped" {
 		fmt.Fprintf(stdout, "通用技能：%s (%s) -> [%s]\n", res.SkillsStatus, res.SkillsDir, strings.Join(res.Skills, ", "))
 	}
+	if res.ExtraSkillsStatus != "" && res.ExtraSkillsStatus != "skipped" {
+		fmt.Fprintf(stdout, "扩展技能：%s (%s) -> [%s]\n", res.ExtraSkillsStatus, strings.Join(res.ExtraSkillsDirs, ", "), strings.Join(res.ExtraSkills, ", "))
+	}
 	if res.PromptPath != "" {
 		fmt.Fprintf(stdout, "主提示词：%s (%s)\n", res.PromptPath, res.PromptSource)
 	}

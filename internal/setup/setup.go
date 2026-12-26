@@ -49,9 +49,10 @@ type Options struct {
 	SkipAssets bool     // 跳过技能导出与主提示词定位，仅检查/补齐 Windows CLI 工具与 Scoop 代理
 	Proxy      string   // 命令行显式指定的代理地址或 direct/none；留空则回退主配置与环境变量
 	Packages       []string // 自定义要安装的包列表；留空时使用 DefaultTools
-	SkillsDir      string   // 可选覆盖公共技能目录（默认 ~/.agents/skills）
-	PromptLocalDir string   // 可选覆盖本机追加提示词目录（默认 ~/.config/lpt/prompts）
-	RepoDir        string   // 可选显式指定 litepowers 仓库目录
+	SkillsDir       string   // 可选覆盖公共技能目录（默认 ~/.agents/skills）
+	ExtraSkillsDirs []string // 可选追加扩展技能递归扫描根目录
+	PromptLocalDir  string   // 可选覆盖本机追加提示词目录（默认 ~/.config/lpt/prompts）
+	RepoDir         string   // 可选显式指定 litepowers 仓库目录
 	InstallURL     string   // 可选覆盖安装脚本地址（默认 DefaultScoopInstallURL）
 }
 
@@ -83,9 +84,12 @@ type Result struct {
 	Tools              []ToolResult `json:"tools"`
 	Missing            []string     `json:"missing,omitempty"`              // 尚未就绪的 Scoop 包名（含 scoop）
 	Installed          []string     `json:"installed,omitempty"`            // 本次新安装的 Scoop 包名（含 scoop）
-	SkillsDir          string       `json:"skills_dir,omitempty"`           // 公共技能目录（默认 ~/.agents/skills）
-	SkillsStatus       string       `json:"skills_status,omitempty"`        // present | planned | exported | managed | skipped | failed
-	Skills             []string     `json:"skills,omitempty"`               // 受管通用技能名称列表
+	SkillsDir          string                `json:"skills_dir,omitempty"`           // 公共技能目录（默认 ~/.agents/skills）
+	SkillsStatus       string                `json:"skills_status,omitempty"`        // present | planned | exported | managed | skipped | failed
+	Skills             []string              `json:"skills,omitempty"`               // 受管通用技能名称列表
+	ExtraSkillsDirs    []string              `json:"extra_skills_dirs,omitempty"`    // 命中的扩展技能递归扫描根目录列表
+	ExtraSkillsStatus  string                `json:"extra_skills_status,omitempty"`  // present | planned | linked | skipped | failed
+	ExtraSkills        []string              `json:"extra_skills,omitempty"`         // 已引入或计划引入的扩展技能名称列表
 	PromptPath         string                `json:"prompt_path,omitempty"`          // 基线主提示词绝对路径（不写入 ~/.agents/AGENTS.md）
 	PromptSource       string                `json:"prompt_source,omitempty"`        // repo | exported | merged | planned
 	PromptLocalDir     string                `json:"prompt_local_dir,omitempty"`     // 本机追加提示词目录（放 local.md 或 <name>.md）
@@ -220,6 +224,7 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 	// 先完成通用资产部署与主提示词位置定位（全平台适用；--no-assets 时跳过）。
 	if opts.SkipAssets {
 		res.SkillsStatus = "skipped"
+		res.ExtraSkillsStatus = "skipped"
 	} else {
 		skillsDir := strings.TrimSpace(opts.SkillsDir)
 		if skillsDir == "" && home != "" {
@@ -234,8 +239,27 @@ func runWithDeps(ctx context.Context, cfg *config.Config, opts Options, logger *
 			if sErr != nil {
 				return res, sErr
 			}
+
+			detectedRepo := detectLitepowersRepo(opts.RepoDir, exePath, cwd)
+			extraRoots := resolveExtraSkillsDirs(opts.ExtraSkillsDirs, cfg, detectedRepo, home)
+			if len(extraRoots) > 0 {
+				res.ExtraSkillsDirs = make([]string, 0, len(extraRoots))
+				for _, r := range extraRoots {
+					res.ExtraSkillsDirs = append(res.ExtraSkillsDirs, filepath.ToSlash(r))
+				}
+				est, extraNames, extraNotes, eErr := syncExtraSkills(skillsDir, extraRoots, skillNames, opts.DryRun, logger)
+				res.ExtraSkillsStatus = est
+				res.ExtraSkills = extraNames
+				res.Notes = append(res.Notes, extraNotes...)
+				if eErr != nil {
+					return res, eErr
+				}
+			} else {
+				res.ExtraSkillsStatus = "skipped"
+			}
 		} else {
 			res.SkillsStatus = "skipped"
+			res.ExtraSkillsStatus = "skipped"
 		}
 
 		promptLocalDir := resolvePromptLocalDir(opts.PromptLocalDir, cfg, home, deps.getenv)

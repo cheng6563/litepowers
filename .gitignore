@@ -17,3 +17,6 @@ Thumbs.db
 /lpt
 /lpt.exe
 
+# 本地扩展技能目录（可递归放个人或其他技能仓库，lpt setup 自动链接引入）
+/extra-skills/
+
