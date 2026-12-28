@@ -17,6 +17,7 @@ import (
 	"github.com/cheng6563/litepowers/internal/logx"
 	"github.com/cheng6563/litepowers/internal/mem"
 	"github.com/cheng6563/litepowers/internal/setup"
+	"github.com/cheng6563/litepowers/internal/sshx"
 	"github.com/cheng6563/litepowers/internal/tavily"
 	"github.com/cheng6563/litepowers/internal/trash"
 	"github.com/cheng6563/litepowers/internal/worktree"
@@ -47,6 +48,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if handled, code := sshx.HandleAskpass(args, stdout, stderr); handled {
+		return code
+	}
 	opts, rest, err := extractGlobalFlags(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "参数错误：%v\n", err)
@@ -77,6 +81,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return runSetup(subArgs, opts, stdout, stderr)
 	case "worktree":
 		return runWorktree(subArgs, opts, stdout, stderr)
+	case "ssh":
+		return runSSH(subArgs, opts, stdin, stdout, stderr)
 	case "daemon":
 		return runDaemon(subArgs, opts, stdout, stderr)
 	case "config":
@@ -192,6 +198,7 @@ func printRootUsage(w io.Writer) {
   hook safe-deletion [--agy] PreToolUse 安全删除守卫（读取 stdin JSON 返回决策）
   setup [--dry-run] [--proxy ...] 补齐通用工具（Windows Scoop/CLI）、导出技能到 ~/.agents/skills 并输出接入指引
   worktree locate|create|verify|remove 跨平台 Git worktree 定位、创建、归属校验与安全清理
+  ssh exec|cp|sync|wrap ...  SSH 远端执行、流式拷贝、增量同步与密码注入（适配 PowerShell here-string）
   daemon status|stop|run     查看或控制本地懒启动守护进程
   config path|show           查看当前命中的就地 lpt.toml 与脱敏配置
   version                    显示版本号

@@ -64,12 +64,12 @@
 ### 远端 SSH/Docker shell
 
 * 远端按目标系统写路径（如 Linux 用 POSIX 路径），不套用本地 PowerShell 规则。
-* SSH/Docker 优先用 `cascade` MCP 工具操作和传文件，不支持或不可用时再降级原生命令。
+* 远端执行脚本、密码认证及文件/目录传同步优先用 `lpt ssh`：多行脚本用单引号 here-string 直接管道喂给 `lpt ssh exec <host>`（自动去 BOM 与 `CRLF → LF`），短命令用 `-c`，密码认证加 `--pass-env <VAR>`，拷贝与增量同步用 `lpt ssh cp` / `lpt ssh sync`（无需远端 `rsync`），远端容器在脚本内直接套 `docker exec -i`。
 
 ### 运行环境与网络
 
 * Python 统一用 `python3`，缺常用库可用 `pip3` 全局安装；缺 CLI 工具优先 Scoop（先核对包名与来源，必要时向人类说明）。
 * 本机已装 `rg`、`fd`、`jq` 与 `lpt`；推荐使用这些工具。
-* `lpt` 常用子命令：`lpt trash <path>...`（安全移入回收站）、`lpt tavily search "<query>" [--depth advanced] [--max 5]` / `lpt tavily extract <url...>`（网页检索抓取）、`lpt mem search "<关键词>"` / `lpt mem read <id>` / `lpt mem sessions` / `lpt mem export <路径|ID|链接>`（跨 Agent 历史检索与旧会话加载；导出旧会话后须完整读完 `full_file`，其他参数查 `--help`）。
+* `lpt` 常用子命令：`lpt trash <path>...`（安全移入回收站）、`lpt ssh exec|cp|sync|wrap`（远端脚本执行、密码注入与流式传同步）、`lpt tavily search "<query>" [--depth advanced] [--max 5]` / `lpt tavily extract <url...>`（网页检索抓取）、`lpt mem search "<关键词>"` / `lpt mem read <id>` / `lpt mem sessions` / `lpt mem export <路径|ID|链接>`（跨 Agent 历史检索与旧会话加载；导出旧会话后须完整读完 `full_file`，其他参数查 `--help`）。
 * 新建 Windows 专属文本（`.ps1/.bat/.cmd/.ini` 等）用 CRLF。
 * 国内网络环境：下载、装依赖和拉镜像优先可靠国内镜像，无合适镜像时走代理 `127.0.0.1:30808`；Docker Hub 可用 `docker.thdddr.top` 反代（`alpine` → `docker.thdddr.top/library/alpine`，支持官方账号登录）。

@@ -161,3 +161,49 @@ func TestWorktreeCLIHelpAndLocateError(t *testing.T) {
 		t.Fatalf("非 Git 目录定位期望退出码 1 与 error= 输出：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestSSHCLIHelpAskpassAndValidation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"ssh", "--help"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "lpt ssh exec") || !strings.Contains(stdout.String(), "lpt ssh sync") {
+		t.Fatalf("lpt ssh --help 异常：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// 验证子命令帮助
+	for _, sub := range []string{"exec", "cp", "sync", "wrap"} {
+		stdout.Reset()
+		stderr.Reset()
+		code = run([]string{"ssh", sub, "--help"}, &stdout, &stderr)
+		if code != 0 || !strings.Contains(stdout.String(), "lpt ssh "+sub) {
+			t.Fatalf("lpt ssh %s --help 异常：code=%d stdout=%q stderr=%q", sub, code, stdout.String(), stderr.String())
+		}
+	}
+
+	// 验证 SSH_ASKPASS 回调入口在主入口生效
+	t.Setenv("LPT_SSH_ASKPASS_MODE", "1")
+	t.Setenv("LPT_SSH_ASKPASS_VAR", "CLI_ASKPASS_TEST_SECRET")
+	t.Setenv("CLI_ASKPASS_TEST_SECRET", "cli-secret-val")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"root@host's password: "}, &stdout, &stderr)
+	if code != 0 || stdout.String() != "cli-secret-val\n" {
+		t.Fatalf("主入口 SSH_ASKPASS 回调失败：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// 清除 askpass 标记，验证 cp 同侧本地路径报错
+	t.Setenv("LPT_SSH_ASKPASS_MODE", "")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"ssh", "cp", "./a", "./b"}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "一端为本地") {
+		t.Fatalf("同侧本地 cp 应报错退出码 1：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// 验证 wrap 缺少 --pass-env 报错退出码 2
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"ssh", "wrap", "ssh", "myhost"}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "--pass-env") {
+		t.Fatalf("wrap 缺少 --pass-env 应返回退出码 2：code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}

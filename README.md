@@ -109,6 +109,7 @@ lpt setup --proxy http://127.0.0.1:30808
 | `lpt setup [--dry-run] [--proxy ...]` | Windows 补齐 Scoop、代理与基础 CLI，导出通用 Skills 并输出接入路径 |
 | `lpt trash <path...>` | 跨平台安全移入系统回收站（Windows / Linux / WSL） |
 | `lpt worktree locate \| create \| verify \| remove` | 跨平台 Git worktree 定位、创建、归属校验与清理 |
+| `lpt ssh exec \| cp \| sync \| wrap` | 复用原生 OpenSSH 的远端执行（适配 PowerShell here-string）、流式拷贝、无 `rsync` 增量同步与 `SSH_ASKPASS` 密码注入 |
 | `lpt hook safe-deletion` | 命令执行前安全删除守卫（从 stdin 读取 JSON 并拦截高危删除） |
 | `lpt tavily search \| extract` | 网页检索与正文抓取（走主配置代理与多 Key 轮询） |
 | `lpt mem search \| read \| sessions \| export` | 跨 Agent 历史检索与旧会话上下文导出 |
